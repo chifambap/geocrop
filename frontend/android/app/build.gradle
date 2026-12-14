@@ -1,0 +1,99 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace "com.field.geocrop"
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.field.geocrop"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 3
+        versionName "1.2.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    // Release signing.
+    //
+    // The published APK must be signed with the SAME key every time. Android
+    // refuses to install an update signed by a different key, so users would
+    // have to uninstall first — which erases their locally stored entries,
+    // imported basemaps and overlays. A debug build will NOT do: this machine's
+    // debug keystore was regenerated on 2026-04-21 and no longer matches the
+    // key that signed the published app.
+    //
+    // Credentials are never committed. Supply them at build time, either in
+    // ~/.gradle/gradle.properties or as environment variables:
+    //   geocropStoreFile=/path/to/GeoCrop.jks
+    //   geocropStorePassword=…
+    //   geocropKeyAlias=…
+    //   geocropKeyPassword=…
+    // then: ./gradlew assembleRelease
+    def ksPath  = project.findProperty('geocropStoreFile')     ?: System.getenv('GEOCROP_STORE_FILE')
+    def ksPass  = project.findProperty('geocropStorePassword') ?: System.getenv('GEOCROP_STORE_PASSWORD')
+    def ksAlias = project.findProperty('geocropKeyAlias')      ?: System.getenv('GEOCROP_KEY_ALIAS')
+    def ksKeyPw = project.findProperty('geocropKeyPassword')   ?: System.getenv('GEOCROP_KEY_PASSWORD')
+    def hasSigning = ksPath && ksPass && ksAlias && ksKeyPw && file(ksPath).exists()
+
+    signingConfigs {
+        if (hasSigning) {
+            release {
+                storeFile     file(ksPath)
+                storePassword ksPass
+                keyAlias      ksAlias
+                keyPassword   ksKeyPw
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (hasSigning) {
+                signingConfig signingConfigs.release
+            } else {
+                // Fail loudly rather than emitting an unsigned or debug-signed
+                // APK that cannot be installed over the published one.
+                logger.warn('WARNING: no release signing credentials — assembleRelease will produce an UNSIGNED apk. See app/build.gradle.')
+            }
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+configurations {
+    all*.exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+    all*.exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

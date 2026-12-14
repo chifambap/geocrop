@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<!-- standalone page, separate from dashboard.html — own session/login, linked via the header's "Monitoring" button -->
+<link rel="icon" type="image/png" href="/static/logo/zingsa_logo.png" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="robots" content="noindex, nofollow"/>
+<title>GeoCrop Monitoring</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Deliberately dark "ops/NOC" theme — distinct from dashboard.html's branded
+   light look. This page is for watching system health, not field data entry. */
+:root{
+  --bg:#0b0e13;--surface:#141a21;--surface2:#1c242e;
+  --border:#28323d;--txt:#e7edf5;--txt2:#8492a3;
+  --ok:#3ddc84;--ok-dim:#1e5c3e;--warn:#f5b942;--danger:#ef5757;--sky:#4aa8e8;
+  --accent-grad:linear-gradient(110deg,#173a2b,#1f5c3f,#2d7a52);
+  --shadow:rgba(0,0,0,.45);
+  --r:12px;--r-sm:8px;
+  --font:'Sora',sans-serif;--mono:'DM Mono',monospace;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);background:var(--bg);color:var(--txt);font-size:14px;line-height:1.6;min-height:100vh}
+
+.dash-header{
+  background:var(--accent-grad);
+  color:#fff;padding:1.2rem 2rem;display:flex;align-items:center;gap:1rem;
+  box-shadow:0 2px 16px rgba(0,0,0,.4);border-bottom:2px solid var(--ok)
+}
+.dash-header h1{font-size:1.3rem;font-weight:700;flex:1}
+.dash-header p{font-size:.75rem;opacity:.8}
+
+.container{max-width:1400px;margin:0 auto;padding:1.5rem}
+
+.stats-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:1rem;margin-bottom:1.5rem}
+.stat-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:1.2rem;text-align:center;box-shadow:0 1px 4px var(--shadow)}
+.stat-card .val{font-size:2rem;font-weight:700;color:var(--ok);line-height:1;font-family:var(--mono)}
+.stat-card .lbl{font-size:.72rem;color:var(--txt2);text-transform:uppercase;letter-spacing:.06em;margin-top:.3rem}
+.stat-card .sub{font-size:.68rem;color:var(--txt2);margin-top:.4rem}
+.stat-card.accent .val{color:var(--sky)}
+
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:1.5rem;margin-bottom:1.5rem}
+@media(max-width:900px){.grid-2{grid-template-columns:1fr}}
+
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:1.2rem;box-shadow:0 1px 4px var(--shadow);margin-bottom:1.5rem}
+.card-title{font-size:.78rem;font-weight:700;color:var(--txt2);text-transform:uppercase;letter-spacing:.08em;margin-bottom:1rem;display:flex;align-items:center;gap:.4rem}
+
+/* CIRCULAR GAUGES */
+.dial-row{display:flex;gap:1rem;justify-content:space-around;flex-wrap:wrap;margin-bottom:.4rem}
+.dial{position:relative;width:120px;height:120px}
+.dial svg{width:100%;height:100%}
+.dial-track{fill:none;stroke:var(--surface2);stroke-width:10;stroke-linecap:round}
+.dial-fill{fill:none;stroke-width:10;stroke-linecap:round;transition:stroke-dashoffset .6s ease,stroke .3s ease}
+.dial-fill.ok{stroke:var(--ok)}
+.dial-fill.warn{stroke:var(--warn)}
+.dial-fill.danger{stroke:var(--danger)}
+.dial-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
+.dial-value{font-size:1.25rem;font-weight:700;font-family:var(--mono)}
+.dial-label{font-size:.66rem;color:var(--txt2);text-transform:uppercase;letter-spacing:.06em;margin-top:.15rem}
+.dial-sub{text-align:center;font-size:.66rem;color:var(--txt2);margin-top:-.2rem}
+
+.mini-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:.8rem;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)}
+.mini-tile{text-align:center}
+.mini-val{font-family:var(--mono);font-size:1.05rem;font-weight:700;color:var(--txt)}
+.mini-lbl{font-size:.62rem;color:var(--txt2);text-transform:uppercase;letter-spacing:.05em;margin-top:.25rem}
+
+/* SPARKLINES */
+.spark-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1rem;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)}
+.spark-box .spark-lbl{display:flex;justify-content:space-between;font-size:.68rem;color:var(--txt2);text-transform:uppercase;letter-spacing:.05em;margin-bottom:.3rem}
+.spark-box .spark-lbl b{color:var(--txt);font-family:var(--mono);font-weight:600;letter-spacing:0;text-transform:none}
+.sparkline{width:100%;height:32px;display:block;color:var(--ok)}
+.sparkline.warn{color:var(--warn)}
+.sparkline.danger{color:var(--danger)}
+.sparkline.sky{color:var(--sky)}
+
+.log-panel{background:#0a0d10;color:#9fe6b0;font-family:var(--mono);font-size:.72rem;line-height:1.5;border-radius:var(--r-sm);padding:.8rem;max-height:260px;overflow-y:auto;white-space:pre-wrap;word-break:break-all;border:1px solid var(--border)}
+.log-panel .log-empty{color:var(--txt2);font-style:italic}
+
+.net-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem}
+.net-item{background:var(--surface2);border-radius:var(--r-sm);padding:.9rem 1rem}
+.net-item-lbl{font-size:.68rem;color:var(--txt2);text-transform:uppercase;letter-spacing:.05em;margin-bottom:.4rem}
+.net-item-val{font-family:var(--mono);font-size:.95rem;font-weight:600;display:flex;align-items:center;gap:.4rem}
+.net-item-val.ok{color:var(--ok)}
+.net-item-val.warn{color:var(--warn)}
+.net-item-val.danger{color:var(--danger)}
+.net-item-sub{font-size:.68rem;color:var(--txt2);margin-top:.3rem;font-family:var(--font);font-weight:400}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--txt2)}
+.dot.ok{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+.dot.danger{background:var(--danger);box-shadow:0 0 6px var(--danger)}
+
+#mon-map{height:420px;border-radius:var(--r);border:1px solid var(--border)}
+
+.table-wrap{overflow-x:auto;max-height:420px;overflow-y:auto}
+table{width:100%;border-collapse:collapse;font-size:.82rem}
+thead{position:sticky;top:0;z-index:1}
+th{background:var(--surface2);color:var(--txt);padding:.65rem .7rem;text-align:left;font-weight:600;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;border-bottom:2px solid var(--ok)}
+td{padding:.55rem .7rem;border-bottom:1px solid var(--border);white-space:nowrap;color:var(--txt)}
+tr:hover td{background:var(--surface2)}
+.badge{display:inline-block;padding:.15rem .45rem;border-radius:8px;font-size:.65rem;font-weight:700;text-transform:uppercase}
+.badge-ok{background:rgba(61,220,132,.15);color:var(--ok)}
+.badge-grey{background:var(--surface2);color:var(--txt2)}
+
+.login-overlay{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:9999;backdrop-filter:blur(4px)}
+.login-box{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);width:min(400px,90%);overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.login-head{background:var(--accent-grad);color:#fff;padding:1.2rem 1.5rem}
+.login-head h2{font-size:1.1rem;font-weight:700}
+.login-body{padding:1.5rem}
+.login-body .f{position:relative;margin-bottom:.8rem}
+.login-body input{width:100%;padding:.85rem .7rem .3rem;border:1.5px solid var(--border);border-radius:var(--r-sm);background:var(--surface2);font-family:var(--font);font-size:.85rem;color:var(--txt);outline:none}
+.login-body input:focus{border-color:var(--ok)}
+.login-body label{position:absolute;left:.7rem;top:.88rem;font-size:.83rem;color:var(--txt2);pointer-events:none;transition:.18s}
+.login-body input:focus+label,.login-body input:not(:placeholder-shown)+label{top:.18rem;font-size:.62rem;color:var(--ok);font-weight:700}
+.login-btn{width:100%;background:var(--ok);color:#08130d;border:none;padding:.85rem;border-radius:var(--r-sm);font-size:.88rem;font-weight:700;cursor:pointer;font-family:var(--font)}
+.login-btn:hover{opacity:.9}
+.login-error{background:rgba(239,87,87,.12);border:1.5px solid var(--danger);color:#ff9d9d;padding:.6rem .8rem;border-radius:var(--r-sm);font-size:.77rem;margin-bottom:.8rem;display:none}
+.login-error.show{display:block}
+
+.refresh-btn{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:20px;padding:.4rem 1rem;font-size:.76rem;font-weight:600;cursor:pointer;font-family:var(--font);display:inline-flex;align-items:center;gap:.35rem}
+.refresh-btn:hover{background:rgba(255,255,255,.22)}
+.refresh-btn:disabled{opacity:.6;cursor:not-allowed}
+.logout-btn{background:rgba(239,87,87,.25);color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:20px;padding:.4rem 1rem;font-size:.76rem;font-weight:600;cursor:pointer;font-family:var(--font);display:inline-flex;align-items:center;gap:.35rem}
+.logout-btn:hover{background:rgba(239,87,87,.45)}
+.user-pill{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);border-radius:20px;padding:.35rem .9rem;font-size:.78rem;font-weight:600;display:flex;align-items:center;gap:.4rem;white-space:nowrap}
+.header-actions{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+</style>
+</head>
+<body>
+
+<!-- LOGIN OVERLAY -->
+<div class="login-overlay" id="login-overlay">
+  <div class="login-box">
+    <div class="login-head"><h2>🔐 Monitoring Login</h2></div>
+    <div class="login-body">
+      <div class="login-error" id="login-error"></div>
+      <form onsubmit="monLogin(event)">
+        <div class="f"><input type="text" id="l-user" placeholder=" " required/><label>Username</label></div>
+        <div class="f"><input type="password" id="l-pass" placeholder=" " required/><label>Password</label></div>
+        <button type="submit" class="login-btn" id="l-btn">Login</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- HEADER -->
+<div class="dash-header">
+  <div><img src="/static/logo/zingsa_logo.png" alt="ZINGSA" style="width:40px;height:40px;border-radius:10px"></div>
+  <div style="flex:1">
+    <h1>GeoCrop Monitoring</h1>
+    <p>Live usage &amp; system health</p>
+  </div>
+  <div class="header-actions">
+    <div class="user-pill" id="mon-user-pill" style="display:none">
+      <span>👤</span><span id="mon-user"></span>
+    </div>
+    <a class="refresh-btn" href="/monitoring/security/" style="text-decoration:none">🛡️ Security</a>
+    <button class="refresh-btn" id="refresh-btn" onclick="doRefresh(this)">🔄 Refresh</button>
+    <button class="logout-btn" id="logout-btn" style="display:none" onclick="doLogout()">🚪 Logout</button>
+  </div>
+</div>
+
+<!-- CONTENT -->
+<div class="container" id="main-content" style="display:none">
+
+  <div class="stats-row" id="stats-row">
+    <div class="stat-card accent"><div class="val" id="st-active">—</div><div class="lbl">Active Now</div><div class="sub" id="st-active-window">last 5 min</div></div>
+    <div class="stat-card"><div class="val" id="st-users">—</div><div class="lbl">Registered Users</div><div class="sub" id="st-users-breakdown"></div></div>
+    <div class="stat-card"><div class="val" id="st-devices">—</div><div class="lbl">Devices Synced</div><div class="sub">collector devices with synced field data</div></div>
+    <div class="stat-card"><div class="val" id="st-entries-24h">—</div><div class="lbl">Entries (24h)</div><div class="sub" id="st-entries-total"></div></div>
+    <div class="stat-card"><div class="val" id="st-pending">—</div><div class="lbl">Pending Registrations</div></div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title">🖥️ System Resources</div>
+      <div class="dial-row">
+        <div class="dial" id="dial-cpu">
+          <svg viewBox="0 0 120 120">
+            <path class="dial-track" d=""></path>
+            <path class="dial-fill" id="dial-cpu-fill" d=""></path>
+          </svg>
+          <div class="dial-center"><div class="dial-value" id="dial-cpu-value">—</div><div class="dial-label">CPU</div></div>
+        </div>
+        <div class="dial" id="dial-mem">
+          <svg viewBox="0 0 120 120">
+            <path class="dial-track" d=""></path>
+            <path class="dial-fill" id="dial-mem-fill" d=""></path>
+          </svg>
+          <div class="dial-center"><div class="dial-value" id="dial-mem-value">—</div><div class="dial-label">Memory</div></div>
+        </div>
+        <div class="dial" id="dial-disk">
+          <svg viewBox="0 0 120 120">
+            <path class="dial-track" d=""></path>
+            <path class="dial-fill" id="dial-disk-fill" d=""></path>
+          </svg>
+          <div class="dial-center"><div class="dial-value" id="dial-disk-value">—</div><div class="dial-label">Disk</div></div>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-around;font-size:.66rem;color:var(--txt2);margin-top:-.3rem">
+        <div class="dial-sub" id="dial-cpu-sub"></div>
+        <div class="dial-sub" id="dial-mem-sub"></div>
+        <div class="dial-sub" id="dial-disk-sub"></div>
+      </div>
+
+      <div class="spark-row">
+        <div class="spark-box">
+          <div class="spark-lbl"><span>CPU trend</span><b id="spark-cpu-now">—</b></div>
+          <svg class="sparkline" id="spark-cpu" viewBox="0 0 100 28" preserveAspectRatio="none"></svg>
+        </div>
+        <div class="spark-box">
+          <div class="spark-lbl"><span>Memory trend</span><b id="spark-mem-now">—</b></div>
+          <svg class="sparkline sky" id="spark-mem" viewBox="0 0 100 28" preserveAspectRatio="none"></svg>
+        </div>
+        <div class="spark-box">
+          <div class="spark-lbl"><span>Network in</span><b id="spark-net-now">—</b></div>
+          <svg class="sparkline warn" id="spark-net" viewBox="0 0 100 28" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+      <div style="font-size:.7rem;color:var(--txt2);margin-top:.6rem">Trends build up while this page stays open — they reset on reload.</div>
+
+      <div class="mini-row">
+        <div class="mini-tile"><div class="mini-val" id="app-workers">—</div><div class="mini-lbl">App Workers</div></div>
+        <div class="mini-tile"><div class="mini-val" id="app-rss">—</div><div class="mini-lbl">App Memory (RSS)</div></div>
+        <div class="mini-tile"><div class="mini-val" id="app-cpu">—</div><div class="mini-lbl">App CPU</div></div>
+        <div class="mini-tile"><div class="mini-val" id="app-uptime">—</div><div class="mini-lbl">Uptime</div></div>
+        <div class="mini-tile"><div class="mini-val" id="app-load">—</div><div class="mini-lbl">Load Avg (1/5/15m)</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">⚠️ Recent Errors <span id="err-window-note" style="text-transform:none;font-weight:400"></span></div>
+      <div class="log-panel" id="log-panel">Loading…</div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title">🌐 Internet &amp; Domain</div>
+      <div class="net-row">
+        <div class="net-item">
+          <div class="net-item-lbl">Internet</div>
+          <div class="net-item-val"><span class="dot" id="net-internet-dot"></span><span id="net-internet-val">—</span></div>
+        </div>
+        <div class="net-item">
+          <div class="net-item-lbl">Domain Registration</div>
+          <div class="net-item-val" id="net-domain-val">—</div>
+        </div>
+        <div class="net-item">
+          <div class="net-item-lbl">SSL Certificate</div>
+          <div class="net-item-val" id="net-ssl-val">—</div>
+        </div>
+      </div>
+      <div style="font-size:.7rem;color:var(--txt2);margin-top:.8rem">Checked once per page load/refresh, not on the fast polling cycle — domain and certificate data barely change.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">📶 App Network Usage</div>
+      <div class="net-row">
+        <div class="net-item">
+          <div class="net-item-val ok" id="traffic-today-mb">—</div>
+          <div class="net-item-lbl">Today (MB)</div>
+        </div>
+        <div class="net-item">
+          <div class="net-item-val" id="traffic-alltime-mb">—</div>
+          <div class="net-item-lbl">All Time (MB)</div>
+        </div>
+        <div class="net-item">
+          <div class="net-item-val warn" id="traffic-requests-today">—</div>
+          <div class="net-item-lbl">Requests Today</div>
+        </div>
+      </div>
+      <div style="font-size:.7rem;color:var(--txt2);margin-top:.8rem" id="traffic-note">From the app's own access log — static files served directly by nginx aren't counted.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">🟢 Active Users <span class="badge badge-ok" id="active-online-badge" style="text-transform:none;font-weight:700">0 online</span> <span id="active-window-label" style="text-transform:none;font-weight:400"></span></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>User</th><th>Role</th><th>Last seen</th><th>IP</th></tr></thead>
+        <tbody id="active-users-body"><tr><td colspan="4" style="text-align:center;color:var(--txt2);padding:1.5rem">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">🗺️ Where Data Is Being Collected</div>
+    <div id="mon-map"></div>
+  </div>
+
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const CROP_COLORS = {
+  maize:'#f97316',tobacco:'#6b7280',sesame:'#d4d4d8',sorghum:'#d97706',
+  cotton:'#cbd5e1',pearl_millet:'#78716c',groundnut:'#b45309',soyabean:'#8b5cf6',
+  finger_millet:'#a8a29e',potato:'#92400e',sunflower:'#eab308',tea:'#65a30d',
+  pepper:'#dc2626',roundnut:'#d97706',sugarcane:'#10b981',cabbage:'#84cc16',
+  banana:'#fde047',tomato:'#ef4444',sugarbean:'#c026d3',macademia:'#78350f',
+  bambaranuts:'#fcd34d',cowpea:'#4ade80',paprika:'#ea580c',rice:'#3b82f6',
+  cassava:'#9a3412',chick_pea:'#facc15',pigeon_pea:'#a3e635',summer_wheat:'#f4c430',
+  caster_beans:'#57534e',cocoyam:'#a855f7',tsenza:'#d946ef',
+  wheat:'#d4a017',barley:'#b8860b',pea:'#22c55e',
+  blueberry:'#4f46e5',mango:'#ffb703',guava:'#86efac',coffee:'#6f4e37',lemon:'#e3e829',orange:'#fb923c',other_citrus:'#ffab5e',pasture_fodder:'#16a34a',fallow:'#bfa094',other_legumes:'#34d399',vegetables:'#fb7185',intercrop:'#14b8a6',
+  oats:'#d8c48a',sweet_potato:'#c2703c',onion:'#b565a7',rape_kale:'#3f7d20',spinach:'#1f7a3d',carrot:'#fb8500',lettuce:'#8bc34a',broccoli:'#2d6a28',cauliflower:'#f0ead6',green_beans:'#3f9142',okra:'#6b8e23',chilli:'#c1121f',eggplant:'#5b21b6',cucumber:'#2dd4bf',pumpkin:'#f2994a',watermelon:'#dc143c',beetroot:'#7f1d1d',herbs:'#6b9b37',apple:'#e11d48',strawberry:'#f43f5e',
+  woodland:'#2f5233',shrubland:'#8a9a5b',grassland:'#a3c586',barefield:'#c2b280',water_body:'#1e88e5',wetland:'#4fa8a8',built_up:'#9ca3af',
+  other:'#64748b'
+};
+const CROP_EMOJI = {
+  maize:'🌽',tobacco:'🍃',sesame:'🌿',sorghum:'🌾',cotton:'☁️',pearl_millet:'🌾',
+  groundnut:'🥜',soyabean:'🫘',finger_millet:'🌾',potato:'🥔',sunflower:'🌻',
+  tea:'🍵',pepper:'🌶️',roundnut:'🥜',sugarcane:'🎋',cabbage:'🥬',banana:'🍌',
+  tomato:'🍅',sugarbean:'🫘',macademia:'🌰',bambaranuts:'🥜',cowpea:'🫛',
+  paprika:'🌶️',rice:'🍚',cassava:'🍠',chick_pea:'🫘',pigeon_pea:'🫛',
+  summer_wheat:'🌾',caster_beans:'🫘',cocoyam:'🍠',tsenza:'🍠',
+  wheat:'🌾',barley:'🌾',pea:'🫛',
+  blueberry:'🫐',mango:'🥭',guava:'🍈',coffee:'☕',lemon:'🍋',orange:'🍊',other_citrus:'🌳',pasture_fodder:'🌱',fallow:'🟫',other_legumes:'🫛',vegetables:'🥕',intercrop:'🔀',
+  oats:'🌾',sweet_potato:'🍠',onion:'🧅',rape_kale:'🥬',spinach:'🍃',carrot:'🥕',lettuce:'🥬',broccoli:'🥦',cauliflower:'🥦',green_beans:'🫛',okra:'🌿',chilli:'🌶️',eggplant:'🍆',cucumber:'🥒',pumpkin:'🎃',watermelon:'🍉',beetroot:'🌱',herbs:'🌿',apple:'🍎',strawberry:'🍓',
+  woodland:'🌳',shrubland:'🌿',grassland:'🌱',barefield:'🟤',water_body:'🌊',wetland:'🪷',built_up:'🏘️',
+  other:'🌿'
+};
+
+const ACTIVE_WINDOW_MINUTES = 5;
+const HISTORY_MAX_POINTS = 40; // ~20 min at the 30s poll cadence
+const _isLocal = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const API_BASE = _isLocal
+  ? `http://${window.location.hostname}:8001/api`
+  : `${window.location.protocol}//${window.location.hostname}/api`;
+let token = null;
+let monMap = null;
+let pollTimer = null;
+let prevNet = null; // {bytes_sent, bytes_recv, ts} — for computing a rate between polls
+const history = { cpu: [], mem: [], netRecvKBs: [] }; // client-side only, resets on reload
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// ─── LOGIN ──────────────────────────────────────────────────────────
+async function monLogin(e) {
+  e.preventDefault();
+  const btn = document.getElementById('l-btn');
+  btn.disabled = true; btn.textContent = 'Logging in…';
+  const errEl = document.getElementById('login-error');
+  errEl.classList.remove('show');
+
+  try {
+    const res = await fetch(`${API_BASE}/auth/login/`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({
+        username: document.getElementById('l-user').value,
+        password: document.getElementById('l-pass').value
+      })
+    });
+    if (!res.ok) { const d = await res.json().catch(()=>({})); throw new Error(d.detail||'Login failed'); }
+    const data = await res.json();
+    if (data.user.role !== 'admin') {
+      throw new Error('Access denied — admin role required');
+    }
+    token = data.access;
+    sessionStorage.setItem('mon_token', token);
+    sessionStorage.setItem('mon_role', data.user.role);
+    sessionStorage.setItem('mon_user', data.user.username);
+    showLoggedIn(data.user.username);
+    loadAll();
+    startPolling();
+  } catch(err) {
+    errEl.textContent = err.message;
+    errEl.classList.add('show');
+  } finally {
+    btn.disabled = false; btn.textContent = 'Login';
+  }
+}
+
+// ─── Check stored token ─────────────────────────────────────────────
+(function init() {
+  const t = sessionStorage.getItem('mon_token');
+  const r = sessionStorage.getItem('mon_role');
+  const u = sessionStorage.getItem('mon_user');
+  if (t && r === 'admin') {
+    token = t;
+    showLoggedIn(u || 'Admin');
+    loadAll();
+    startPolling();
+  } else {
+    sessionStorage.removeItem('mon_token');
+    sessionStorage.removeItem('mon_role');
+    sessionStorage.removeItem('mon_user');
+  }
+})();
+
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(() => { loadSummary(); loadActiveUsers(); loadSystem(); }, 30000);
+}
+
+async function apiFetch(path, opts = {}) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...opts,
+    headers: {
+      ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+      ...(opts.headers || {}),
+    }
+  });
+  if (!res.ok) throw new Error(`API error ${res.status}`);
+  return res.json();
+}
+
+// ─── LOAD ───────────────────────────────────────────────────────────
+async function loadAll() {
+  try {
+    await Promise.all([loadSummary(), loadActiveUsers(), loadSystem(), loadNetwork(), loadMap()]);
+  } catch(e) {
+    console.error('Load error:', e);
+    if (e.message.includes('401') || e.message.includes('403')) {
+      sessionStorage.removeItem('mon_token');
+      document.getElementById('login-overlay').style.display = 'flex';
+      document.getElementById('main-content').style.display = 'none';
+      if (pollTimer) clearInterval(pollTimer);
+    }
+  }
+}
+
+async function loadSummary() {
+  const s = await apiFetch(`/monitoring/summary/?minutes=${ACTIVE_WINDOW_MINUTES}`);
+  document.getElementById('st-active').textContent = s.active_now;
+  document.getElementById('st-active-window').textContent = `last ${s.active_window_minutes} min`;
+  document.getElementById('active-window-label').textContent = `(last ${s.active_window_minutes} min)`;
+  document.getElementById('st-users').textContent = s.users_total;
+  document.getElementById('st-users-breakdown').textContent =
+    s.users_by_role.map(r => `${r.role}: ${r.count}`).join(' · ');
+  document.getElementById('st-devices').textContent = s.devices_synced;
+  document.getElementById('st-entries-24h').textContent = s.entries_last_24h;
+  document.getElementById('st-entries-total').textContent =
+    `${s.entries_last_hour} last hour · ${s.entries_total} total`;
+  document.getElementById('st-pending').textContent = s.pending_registrations;
+}
+
+// ─── CIRCULAR GAUGES ────────────────────────────────────────────────
+// 270° speedometer-style arc: -135deg (bottom-left) sweeping clockwise to
+// +135deg (bottom-right), leaving a 90deg gap at the bottom.
+function polarToCartesian(cx, cy, r, angleDeg) {
+  const a = (angleDeg - 90) * Math.PI / 180;
+  return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) };
+}
+function describeArc(cx, cy, r, startAngle, endAngle) {
+  const start = polarToCartesian(cx, cy, r, endAngle);
+  const end = polarToCartesian(cx, cy, r, startAngle);
+  const largeArcFlag = (endAngle - startAngle) <= 180 ? '0' : '1';
+  return `M ${start.x} ${start.y} A ${r} ${r} 0 ${largeArcFlag} 0 ${end.x} ${end.y}`;
+}
+
+const DIAL_START = -135, DIAL_END = 135, DIAL_CX = 60, DIAL_CY = 60, DIAL_R = 50;
+const DIAL_TRACK_D = describeArc(DIAL_CX, DIAL_CY, DIAL_R, DIAL_START, DIAL_END);
+
+function initDials() {
+  document.querySelectorAll('.dial-track').forEach(p => p.setAttribute('d', DIAL_TRACK_D));
+  ['cpu', 'mem', 'disk'].forEach(id => {
+    const fill = document.getElementById(`dial-${id}-fill`);
+    fill.setAttribute('d', DIAL_TRACK_D);
+    const len = fill.getTotalLength();
+    fill.dataset.len = len;
+    fill.style.strokeDasharray = len;
+    fill.style.strokeDashoffset = len;
+  });
+}
+
+function gaugeClass(pct) {
+  if (pct >= 90) return 'danger';
+  if (pct >= 70) return 'warn';
+  return 'ok';
+}
+
+function setDial(id, pct, valueLabel, subLabel) {
+  const fill = document.getElementById(`dial-${id}-fill`);
+  const len = Number(fill.dataset.len);
+  fill.style.strokeDashoffset = len * (1 - Math.min(100, pct) / 100);
+  fill.className = `dial-fill ${gaugeClass(pct)}`;
+  document.getElementById(`dial-${id}-value`).textContent = valueLabel;
+  if (subLabel) document.getElementById(`dial-${id}-sub`).textContent = subLabel;
+}
+
+// ─── SPARKLINES ─────────────────────────────────────────────────────
+function pushHistory(key, value) {
+  const arr = history[key];
+  arr.push(value);
+  if (arr.length > HISTORY_MAX_POINTS) arr.shift();
+}
+
+function renderSparkline(svgId, values, max) {
+  const el = document.getElementById(svgId);
+  if (values.length < 2) { el.innerHTML = ''; return; }
+  const w = 100, h = 28;
+  const scaleMax = max || Math.max(1, ...values);
+  const pts = values.map((v, i) => {
+    const x = (i / (values.length - 1)) * w;
+    const y = h - Math.min(1, v / scaleMax) * (h - 2) - 1;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  el.innerHTML = `<polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+}
+
+function formatBytes(n) {
+  if (n < 1024) return `${n.toFixed(0)} B`;
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  return `${(n / 1024 ** 3).toFixed(1)} GB`;
+}
+
+function formatUptime(secs) {
+  if (secs == null) return 'unknown';
+  const d = Math.floor(secs / 86400), h = Math.floor((secs % 86400) / 3600), m = Math.floor((secs % 3600) / 60);
+  if (d > 0) return `up ${d}d ${h}h`;
+  if (h > 0) return `up ${h}h ${m}m`;
+  return `up ${m}m`;
+}
+
+async function loadSystem() {
+  const s = await apiFetch('/monitoring/system/');
+
+  setDial('cpu', s.cpu_percent, `${s.cpu_percent.toFixed(0)}%`);
+  setDial('mem', s.memory.percent, `${s.memory.percent.toFixed(0)}%`,
+    `${(s.memory.used_mb/1024).toFixed(1)} / ${(s.memory.total_mb/1024).toFixed(1)} GB`);
+  setDial('disk', s.disk.percent, `${s.disk.percent.toFixed(0)}%`,
+    `${s.disk.used_gb} / ${s.disk.total_gb} GB`);
+
+  const app = s.app || {};
+  document.getElementById('app-workers').textContent = app.workers ?? '?';
+  document.getElementById('app-rss').textContent = app.memory_rss_mb != null ? `${app.memory_rss_mb} MB` : '?';
+  document.getElementById('app-cpu').textContent = app.cpu_percent != null ? `${app.cpu_percent}%` : '?';
+  document.getElementById('app-uptime').textContent = formatUptime(s.service_uptime_seconds);
+  document.getElementById('app-load').textContent = app.load_avg
+    ? app.load_avg.map(x => x.toFixed(2)).join(' / ')
+    : '?';
+
+  pushHistory('cpu', s.cpu_percent);
+  pushHistory('mem', s.memory.percent);
+  renderSparkline('spark-cpu', history.cpu, 100);
+  renderSparkline('spark-mem', history.mem, 100);
+  document.getElementById('spark-cpu-now').textContent = `${s.cpu_percent.toFixed(0)}%`;
+  document.getElementById('spark-mem-now').textContent = `${s.memory.percent.toFixed(0)}%`;
+
+  const now = { ...s.network, ts: Date.now() };
+  let recvRate = 0;
+  if (prevNet) {
+    const elapsed = (now.ts - prevNet.ts) / 1000;
+    if (elapsed > 0) {
+      const sentRate = Math.max(0, (now.bytes_sent - prevNet.bytes_sent) / elapsed);
+      recvRate = Math.max(0, (now.bytes_recv - prevNet.bytes_recv) / elapsed);
+      document.getElementById('spark-net-now').textContent = `↓${formatBytes(recvRate)}/s`;
+    }
+  } else {
+    document.getElementById('spark-net-now').textContent = `${formatBytes(now.bytes_recv)} total`;
+  }
+  prevNet = now;
+  pushHistory('netRecvKBs', recvRate / 1024);
+  renderSparkline('spark-net', history.netRecvKBs);
+
+  document.getElementById('err-window-note').textContent = `(${s.recent_errors_window_note})`;
+  const panel = document.getElementById('log-panel');
+  panel.innerHTML = s.recent_errors.length
+    ? s.recent_errors.map(l => esc(l)).join('\n')
+    : '<span class="log-empty">No recent errors</span>';
+  panel.scrollTop = panel.scrollHeight;
+}
+
+// ─── INTERNET / DOMAIN / SSL ──────────────────────────────────────────
+function expiryClass(days) {
+  if (days == null) return '';
+  if (days <= 14) return 'danger';
+  if (days <= 45) return 'warn';
+  return 'ok';
+}
+
+function formatExpiry(info, noun) {
+  if (!info || info.error) return { text: `unknown (${esc(info?.error || 'lookup failed')})`, cls: '' };
+  const days = info.days_remaining;
+  const date = info.expires ? new Date(info.expires).toLocaleDateString() : '?';
+  return { text: `${days}d — expires ${date}`, cls: expiryClass(days) };
+}
+
+async function loadNetwork() {
+  const n = await apiFetch('/monitoring/network/');
+
+  const dot = document.getElementById('net-internet-dot');
+  dot.className = `dot ${n.internet_online ? 'ok' : 'danger'}`;
+  document.getElementById('net-internet-val').textContent = n.internet_online
+    ? `Online (${n.internet_latency_ms}ms)`
+    : 'Offline';
+
+  const domain = formatExpiry(n.domain_registration, 'registration');
+  const domainEl = document.getElementById('net-domain-val');
+  domainEl.className = `net-item-val ${domain.cls}`;
+  domainEl.innerHTML = `${domain.text}<div class="net-item-sub">${esc(n.domain_registration?.domain || n.domain)}</div>`;
+
+  const ssl = formatExpiry(n.ssl_certificate, 'certificate');
+  const sslEl = document.getElementById('net-ssl-val');
+  sslEl.className = `net-item-val ${ssl.cls}`;
+  sslEl.innerHTML = `${ssl.text}<div class="net-item-sub">${esc(n.ssl_certificate?.issuer || '')}</div>`;
+
+  const t = n.traffic || {};
+  document.getElementById('traffic-today-mb').textContent = t.bytes_today_mb != null ? t.bytes_today_mb : '?';
+  document.getElementById('traffic-alltime-mb').textContent = t.bytes_alltime_mb != null ? t.bytes_alltime_mb : '?';
+  document.getElementById('traffic-requests-today').textContent = t.requests_today ?? '?';
+  document.getElementById('traffic-note').textContent = t.error
+    ? `Access log unavailable (${t.error})`
+    : `From the app's own access log (${(t.requests_alltime ?? 0).toLocaleString()} requests all time) — static files served directly by nginx aren't counted.`;
+}
+
+function relativeTime(iso) {
+  const secs = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (secs < 60) return `${secs}s ago`;
+  const mins = Math.round(secs / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.round(mins / 60);
+  return `${hrs}h ago`;
+}
+
+async function loadActiveUsers() {
+  const rows = await apiFetch(`/monitoring/active-users/?minutes=${ACTIVE_WINDOW_MINUTES}`);
+  const body = document.getElementById('active-users-body');
+  document.getElementById('active-online-badge').textContent = `${rows.length} online`;
+  if (!rows.length) {
+    body.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--txt2);padding:1.5rem">No active users right now</td></tr>';
+    return;
+  }
+  body.innerHTML = rows.map(r => `
+    <tr>
+      <td>👤 ${esc(r.username)}</td>
+      <td><span class="badge badge-ok">${esc(r.role)}</span></td>
+      <td>${esc(relativeTime(r.last_seen))}</td>
+      <td>${esc(r.last_seen_ip || '—')}</td>
+    </tr>
+  `).join('');
+}
+
+// ─── MAP ────────────────────────────────────────────────────────────
+async function loadMap() {
+  const geojson = await apiFetch('/fields/geojson/');
+  if (!monMap) {
+    monMap = L.map('mon-map').setView([-19.0, 29.15], 7);
+    L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+      attribution:'© Google', maxZoom:21, subdomains:['0','1','2','3']
+    }).addTo(monMap);
+  }
+  monMap.eachLayer(l => { if (l.feature) monMap.removeLayer(l); });
+
+  if (geojson.features && geojson.features.length) {
+    const geoLayer = L.geoJSON(geojson, {
+      style: f => ({
+        color: CROP_COLORS[f.properties.crop_type] || '#64748b',
+        fillColor: CROP_COLORS[f.properties.crop_type] || '#64748b',
+        fillOpacity: 0.3, weight: 2
+      }),
+      pointToLayer: (f, ll) => L.circleMarker(ll, {
+        radius: 7,
+        fillColor: CROP_COLORS[f.properties.crop_type] || '#64748b',
+        fillOpacity: 0.8, color: '#fff', weight: 2
+      }),
+      onEachFeature: (f, layer) => {
+        const p = f.properties;
+        const e = CROP_EMOJI[p.crop_type] || '🌿';
+        layer.bindPopup(
+          `<b>${e} ${esc(p.crop_type)}</b><br>` +
+          `👤 ${esc(p.collected_by || '?')}<br>` +
+          `📅 ${new Date(p.collected_at).toLocaleDateString()}`
+        );
+      }
+    }).addTo(monMap);
+    monMap.fitBounds(geoLayer.getBounds(), {padding: [30, 30]});
+  }
+}
+
+function showLoggedIn(username) {
+  document.getElementById('mon-user').textContent = username;
+  document.getElementById('mon-user-pill').style.display = 'flex';
+  document.getElementById('logout-btn').style.display = 'inline-flex';
+  document.getElementById('login-overlay').style.display = 'none';
+  document.getElementById('main-content').style.display = 'block';
+  initDials();
+}
+
+function doLogout() {
+  sessionStorage.removeItem('mon_token');
+  sessionStorage.removeItem('mon_role');
+  sessionStorage.removeItem('mon_user');
+  token = null;
+  if (pollTimer) clearInterval(pollTimer);
+  document.getElementById('mon-user-pill').style.display = 'none';
+  document.getElementById('logout-btn').style.display = 'none';
+  document.getElementById('login-overlay').style.display = 'flex';
+  document.getElementById('main-content').style.display = 'none';
+}
+
+async function doRefresh(btn) {
+  const orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '⏳ Loading…';
+  try { await loadAll(); } finally {
+    btn.disabled = false;
+    btn.innerHTML = orig;
+  }
+}
+</script>
+</body>
+</html>

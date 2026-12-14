@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<link rel="icon" type="image/png" href="/static/logo/zingsa_logo.png" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="robots" content="noindex, nofollow"/>
+<title>GeoCrop Validation</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --earth:#2d6a28;--earth-dk:#1a4517;--earth-lt:#4a9e44;
+  --sky:#2980b9;--warn:#e67e22;--danger:#c0392b;--ok:#2e9e5b;
+  --bg:#f2f6f1;--surface:#fff;--surface2:#eaf2e8;--border:#cfe0cc;
+  --txt:#1a2818;--txt2:#5a7255;--shadow:rgba(26,69,23,.1);
+  --st-unvalidated:#ffd400;--st-correct:#2ecc71;--st-incorrect:#ff4d4d;--st-uncertain:#ff9f1a;
+  --r:10px;--font:'Sora',sans-serif;--mono:'DM Mono',monospace;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--font);background:var(--bg);color:var(--txt);font-size:13px;line-height:1.5;display:flex;flex-direction:column}
+button,select,input,textarea{font:inherit;color:inherit}
+header{background:linear-gradient(110deg,var(--earth-dk),var(--earth),var(--earth-lt));color:#fff;padding:.6rem 1.2rem;display:flex;align-items:center;gap:.9rem;flex-shrink:0}
+header img{width:34px;height:34px;border-radius:9px}
+header h1{font-size:1.05rem;font-weight:700}
+header small{display:block;font-size:.68rem;opacity:.85;font-weight:400}
+header .sp{flex:1}
+.hbtn{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);color:#fff;border-radius:8px;padding:.35rem .8rem;text-decoration:none;cursor:pointer;font-size:.78rem}
+.hbtn:hover{background:rgba(255,255,255,.25)}
+.pill{background:rgba(255,255,255,.14);border-radius:99px;padding:.25rem .8rem;font-size:.75rem}
+
+.stats{display:flex;gap:1.4rem;align-items:center;padding:.55rem 1.2rem;background:var(--surface);border-bottom:1px solid var(--border);flex-shrink:0;flex-wrap:wrap}
+.stat b{font-family:var(--mono);font-size:1.15rem;font-weight:500;margin-right:.35rem}
+.stat span{font-size:.68rem;color:var(--txt2);text-transform:uppercase;letter-spacing:.06em}
+.progress{flex:1;min-width:180px}
+.progress .bar{height:8px;border-radius:5px;background:var(--surface2);overflow:hidden;display:flex}
+.progress .bar i{display:block;height:100%}
+.progress small{font-size:.68rem;color:var(--txt2)}
+
+main{flex:1;min-height:0;display:grid;grid-template-columns:340px minmax(0,1fr) 380px}
+.col{display:flex;flex-direction:column;min-height:0;background:var(--surface);border-right:1px solid var(--border)}
+.col.right{border-right:0;border-left:1px solid var(--border);overflow-y:auto}
+.filters{padding:.8rem;border-bottom:1px solid var(--border);display:grid;gap:.5rem;flex-shrink:0}
+.filters select,.filters input{width:100%;border:1px solid var(--border);border-radius:8px;padding:.4rem .6rem;background:var(--surface)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+.tabs{display:flex;background:var(--surface2);border-radius:9px;padding:3px;gap:3px}
+.tabs button{flex:1;border:0;background:transparent;border-radius:7px;padding:.38rem .2rem;cursor:pointer;font-size:.74rem;font-weight:600;color:var(--txt2)}
+.tabs button.on{background:var(--surface);color:var(--earth-dk);box-shadow:0 1px 3px var(--shadow)}
+.tabs button small{font-weight:500;opacity:.8}
+.list{flex:1;overflow-y:auto}
+.item{display:flex;gap:.6rem;padding:.6rem .8rem;border-bottom:1px solid var(--surface2);cursor:pointer;align-items:flex-start}
+.item:hover{background:var(--surface2)}
+.item.sel{background:#e3f6ff;box-shadow:inset 3px 0 0 #00a8d6}
+.dot{width:11px;height:11px;border-radius:50%;margin-top:.3rem;flex-shrink:0;border:1.5px solid #0004}
+.item b{font-size:.82rem;display:block}
+.item span{font-size:.7rem;color:var(--txt2)}
+.empty{padding:2rem 1rem;text-align:center;color:var(--txt2)}
+.mapcol{position:relative;min-width:0}
+#map{position:absolute;inset:0;background:#222}
+.maptools{position:absolute;top:10px;left:56px;z-index:500;display:flex;gap:.4rem}
+.maptools button{background:#fff;border:1px solid #0003;border-radius:6px;padding:.3rem .6rem;cursor:pointer;font-size:.74rem;box-shadow:0 1px 4px #0003}
+.legend{position:absolute;bottom:22px;left:10px;z-index:500;background:#ffffffee;border-radius:8px;padding:.45rem .7rem;font-size:.7rem;box-shadow:0 1px 6px #0004}
+.legend div{display:flex;align-items:center;gap:.4rem;line-height:1.7}
+.legend i{width:11px;height:11px;border-radius:50%;border:1.5px solid #0006;display:inline-block}
+
+.detail{padding:1rem}
+.detail h2{font-size:1rem;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.chip{font-size:.66rem;font-weight:700;border-radius:99px;padding:.12rem .55rem;border:1px solid}
+.chip.unvalidated{color:#8a6d00;background:#fff6c2;border-color:#e6cc4a}
+.chip.correct{color:#1b7a43;background:#dff6e8;border-color:#7fd3a0}
+.chip.incorrect{color:#b02a2a;background:#fde3e3;border-color:#f1a0a0}
+.chip.uncertain{color:#a15a00;background:#ffecd0;border-color:#f0c27c}
+dl{display:grid;grid-template-columns:auto 1fr;gap:.2rem .8rem;margin:.8rem 0;font-size:.78rem}
+dt{color:var(--txt2)}dd{word-break:break-word}
+.photos{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem;margin:.6rem 0}
+.photos a{display:block;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--surface2)}
+.photos img{width:100%;height:100%;object-fit:cover;display:block}
+.prev{background:var(--surface2);border-radius:8px;padding:.6rem .7rem;font-size:.76rem;margin:.6rem 0}
+.form{border-top:2px solid var(--earth);margin-top:1rem;padding-top:.9rem}
+.form h3{font-size:.85rem;margin-bottom:.6rem}
+.verdicts{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem}
+.verdicts button{border:2px solid var(--border);background:var(--surface);border-radius:9px;padding:.55rem .2rem;cursor:pointer;font-weight:600;font-size:.76rem}
+.verdicts button.on.correct{border-color:var(--st-correct);background:#dff6e8}
+.verdicts button.on.incorrect{border-color:var(--st-incorrect);background:#fde3e3}
+.verdicts button.on.uncertain{border-color:var(--st-uncertain);background:#ffecd0}
+.stars{display:flex;gap:.2rem;margin:.3rem 0}
+.stars button{border:0;background:none;font-size:1.5rem;cursor:pointer;color:#c9d6c6;line-height:1}
+.stars button.on{color:#f2b01e}
+label.lb{display:block;font-size:.7rem;color:var(--txt2);text-transform:uppercase;letter-spacing:.06em;margin:.7rem 0 .25rem}
+textarea{width:100%;min-height:70px;border:1px solid var(--border);border-radius:8px;padding:.5rem;resize:vertical}
+.actions{display:flex;gap:.5rem;margin-top:.8rem}
+.btn{border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:.5rem .9rem;cursor:pointer;font-weight:600}
+.btn.primary{background:var(--earth);border-color:var(--earth);color:#fff;flex:1}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.nav{display:flex;gap:.4rem;margin-bottom:.4rem}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1a2818;color:#fff;padding:.6rem 1rem;border-radius:9px;font-size:.8rem;z-index:2000;display:none;box-shadow:0 4px 16px #0005}
+.overlay{position:fixed;inset:0;background:rgba(12,30,12,.85);display:none;align-items:center;justify-content:center;z-index:3000}
+.box{background:var(--surface);border-radius:14px;padding:1.6rem;width:330px;display:grid;gap:.7rem}
+.box input{border:1px solid var(--border);border-radius:8px;padding:.6rem .8rem;width:100%}
+.err{color:var(--danger);font-size:.78rem;min-height:1em}
+.leaflet-container{font-family:var(--font)}
+@media(max-width:1150px){
+  main{grid-template-columns:1fr;grid-template-rows:55vh auto auto;overflow-y:auto}
+  .mapcol{order:1;min-height:55vh}.col.left{order:2;max-height:50vh}.col.right{order:3;border-left:0}
+  body{overflow:auto;height:auto}
+}
+</style>
+</head>
+<body>
+
+<div class="overlay" id="login">
+  <form class="box" onsubmit="doLogin(event)">
+    <h2>✅ Validation</h2>
+    <p style="color:var(--txt2);font-size:.78rem">Administrators and validators only.</p>
+    <div class="err" id="login-err"></div>
+    <input id="lu" placeholder="Username" autocomplete="username" required>
+    <input id="lp" type="password" placeholder="Password" autocomplete="current-password" required>
+    <button class="btn primary" id="lb">Login</button>
+  </form>
+</div>
+
+<header>
+  <img src="/static/logo/zingsa_logo.png" alt="">
+  <h1>GeoCrop Validation<small>Review submitted field records against satellite imagery</small></h1>
+  <span class="sp"></span>
+  <span class="pill" id="who" style="display:none"></span>
+  <a class="hbtn" href="/dashboard/">Dashboard</a>
+  <button class="hbtn" onclick="loadData()">🔄 Refresh</button>
+  <button class="hbtn" onclick="logout()">Logout</button>
+</header>
+
+<div class="stats" id="stats">
+  <div class="stat"><b id="s-total">—</b><span>Submitted</span></div>
+  <div class="stat"><b id="s-unval">—</b><span>Unvalidated</span></div>
+  <div class="stat"><b id="s-val">—</b><span>Validated</span></div>
+  <div class="progress"><div class="bar" id="s-bar"></div><small id="s-note"></small></div>
+</div>
+
+<main>
+  <section class="col left">
+    <div class="filters">
+      <div class="tabs" id="tabs">
+        <button data-tab="all" class="on">All <small id="n-all"></small></button>
+        <button data-tab="unvalidated">Unvalidated <small id="n-unval"></small></button>
+        <button data-tab="validated">Validated <small id="n-val"></small></button>
+      </div>
+      <select id="f-survey" aria-label="Survey"><option value="">All surveys</option></select>
+      <div class="row2">
+        <select id="f-crop" aria-label="Crop"><option value="">All crops</option></select>
+        <select id="f-collector" aria-label="Collector"><option value="">All collectors</option></select>
+      </div>
+      <div class="row2">
+        <input id="f-q" placeholder="Search…" aria-label="Search">
+        <select id="f-sort" aria-label="Sort"><option value="new">Newest first</option><option value="old">Oldest first</option></select>
+      </div>
+    </div>
+    <div class="list" id="list"></div>
+  </section>
+
+  <section class="mapcol">
+    <div id="map"></div>
+    <div class="maptools"><button onclick="fitAll()">⤢ Fit all</button></div>
+    <div class="legend">
+      <div><i style="background:var(--st-unvalidated)"></i>Unvalidated</div>
+      <div><i style="background:var(--st-correct)"></i>Correct</div>
+      <div><i style="background:var(--st-incorrect)"></i>Incorrect</div>
+      <div><i style="background:var(--st-uncertain)"></i>Uncertain</div>
+    </div>
+  </section>
+
+  <section class="col right"><div class="detail" id="detail"><div class="empty">Select a record from the list or the map to review it.</div></div></section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const API=(['localhost','127.0.0.1'].includes(location.hostname)&&location.port&&!['80','443'].includes(location.port))?location.protocol+'//'+location.host+'/api':'/api';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pretty=s=>s?String(s).replace(/_/g,' ').replace(/^./,c=>c.toUpperCase()):'';
+const COLOR={unvalidated:'#ffd400',correct:'#2ecc71',incorrect:'#ff4d4d',uncertain:'#ff9f1a'};
+const statusOf=r=>r.p.validation?r.p.validation.status:'unvalidated';
+
+let token=null,me='',all=[],tab='all',selId=null,form={verdict:null,conf:0,note:''};
+const layers=new Map();
+
+/* ── Basemaps ───────────────────────────────────────────────────────────
+   Google Satellite as requested. These are Google's public tile URLs, which
+   Google's terms restrict to use through its Maps APIs/with a licence; swap
+   the URL constants below if you move to a licensed source (Google Maps Tiles
+   API, Mapbox, Esri World Imagery, ...). */
+const GOOGLE_SAT='https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}';
+const GOOGLE_HYBRID='https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}';
+const g={subdomains:['0','1','2','3'],maxZoom:21,maxNativeZoom:20,attribution:'Imagery © Google'};
+const map=L.map('map',{zoomControl:true,preferCanvas:true}).setView([-19.0,29.8],6);
+const sat=L.tileLayer(GOOGLE_SAT,g).addTo(map);
+const hybrid=L.tileLayer(GOOGLE_HYBRID,g);
+const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'});
+L.control.layers({'Google Satellite':sat,'Google Satellite + labels':hybrid,'OpenStreetMap':osm},null,{position:'topright'}).addTo(map);
+L.control.scale({imperial:false}).addTo(map);
+const group=L.featureGroup().addTo(map);
+
+/* ── API + auth (same session keys as the monitoring page) ── */
+async function api(path,opts={}){
+  const r=await fetch(API+path,{...opts,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})}});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){const e=new Error(d.detail||d.error||('API '+r.status));e.status=r.status;e.body=d;throw e}
+  return d;
+}
+const REVIEWER=r=>r==='admin'||r==='validator';
+async function doLogin(e){
+  e.preventDefault();const b=$('lb'),er=$('login-err');b.disabled=true;er.textContent='';
+  try{
+    const r=await fetch(API+'/auth/login/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('lu').value,password:$('lp').value})});
+    const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.detail||'Login failed');
+    if(!REVIEWER(d.user.role))throw Error('Administrator or validator role required');
+    token=d.access;sessionStorage.setItem('mon_token',token);sessionStorage.setItem('mon_role',d.user.role);sessionStorage.setItem('mon_user',d.user.username);
+    start(d.user.username);
+  }catch(x){er.textContent=x.message}finally{b.disabled=false}
+}
+function logout(){['mon_token','mon_role','mon_user'].forEach(k=>sessionStorage.removeItem(k));location.reload()}
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',3500)}
+
+async function start(user){
+  me=user;$('login').style.display='none';$('who').style.display='';$('who').textContent='👤 '+user;
+  try{const s=await api('/surveys/');const list=s.results||s;
+    $('f-survey').innerHTML='<option value="">All surveys</option>'+list.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}catch(e){}
+  await loadData();
+}
+async function loadData(){
+  try{
+    const survey=$('f-survey').value;
+    const fc=await api('/fields/geojson/'+(survey?'?survey='+encodeURIComponent(survey):''));
+    all=fc.features.map(f=>({id:f.properties.id,p:f.properties,g:f.geometry}));
+    if(fc.truncated)toast('Showing the first '+all.length.toLocaleString()+' of '+fc.total_count.toLocaleString()+' records. Pick a survey to narrow it.');
+    fillSelect('f-crop','All crops',[...new Set(all.map(r=>r.p.crop_type).filter(Boolean))].sort(),pretty);
+    fillSelect('f-collector','All collectors',[...new Set(all.map(r=>r.p.collected_by).filter(Boolean))].sort(),x=>x);
+    if(selId!=null&&!all.some(r=>r.id===selId))selId=null;
+    render(true);
+  }catch(e){if(e.status===401||e.status===403)return logout();toast('Could not load records: '+e.message)}
+}
+function fillSelect(id,first,vals,label){
+  const el=$(id),cur=el.value;
+  el.innerHTML=`<option value="">${first}</option>`+vals.map(v=>`<option value="${esc(v)}">${esc(label(v))}</option>`).join('');
+  el.value=vals.includes(cur)?cur:'';
+}
+
+/* ── filtering / rendering ── */
+function visible(){
+  const crop=$('f-crop').value,col=$('f-collector').value,q=$('f-q').value.trim().toLowerCase(),sort=$('f-sort').value;
+  const rows=all.filter(r=>{
+    const st=statusOf(r);
+    if(tab==='unvalidated'&&st!=='unvalidated')return false;
+    if(tab==='validated'&&st==='unvalidated')return false;
+    if(crop&&r.p.crop_type!==crop)return false;
+    if(col&&r.p.collected_by!==col)return false;
+    if(q&&![r.p.crop_type,r.p.sector,r.p.notes,r.p.collected_by,r.p.survey,r.id].join(' ').toLowerCase().includes(q))return false;
+    return true;
+  });
+  rows.sort((a,b)=>(new Date(a.p.collected_at)-new Date(b.p.collected_at))*(sort==='old'?1:-1));
+  return rows;
+}
+function render(fit){
+  const val=all.filter(r=>r.p.validation).length,total=all.length,un=total-val;
+  $('s-total').textContent=total.toLocaleString();$('s-unval').textContent=un.toLocaleString();$('s-val').textContent=val.toLocaleString();
+  $('n-all').textContent=total;$('n-unval').textContent=un;$('n-val').textContent=val;
+  const by=k=>all.filter(r=>r.p.validation&&r.p.validation.status===k).length;
+  $('s-bar').innerHTML=['correct','incorrect','uncertain'].map(k=>`<i style="width:${total?by(k)/total*100:0}%;background:${COLOR[k]}" title="${k}: ${by(k)}"></i>`).join('');
+  $('s-note').textContent=total?`${Math.round(val/total*100)}% validated · ${by('correct')} correct · ${by('incorrect')} incorrect · ${by('uncertain')} uncertain`:'No records';
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
+  const rows=visible();renderList(rows);renderMap(rows,fit);
+  if(selId!=null)renderDetail();
+}
+function renderList(rows){
+  $('list').innerHTML=rows.length?rows.map(r=>{const st=statusOf(r);
+    return `<div class="item${r.id===selId?' sel':''}" data-id="${r.id}"><i class="dot" style="background:${COLOR[st]}"></i><div><b>${esc(pretty(r.p.crop_type))}${r.p.area_ha?' · '+esc(r.p.area_ha)+' ha':''}</b><span>#${r.id} · ${esc(r.p.collected_by||'?')} · ${esc(new Date(r.p.collected_at).toLocaleDateString())}${r.p.survey?' · '+esc(r.p.survey):''}</span></div></div>`}).join('')
+    :'<div class="empty">No records match these filters.</div>';
+}
+function style(r,sel){const c=sel?'#00e5ff':COLOR[statusOf(r)];return{color:c,weight:sel?4:2.5,fillColor:COLOR[statusOf(r)],fillOpacity:sel?.3:.18,radius:sel?10:7}}
+function renderMap(rows,fit){
+  group.clearLayers();layers.clear();
+  rows.forEach(r=>{
+    const lyr=L.geoJSON({type:'Feature',geometry:r.g,properties:{}},{
+      style:()=>style(r,r.id===selId),
+      pointToLayer:(f,ll)=>L.circleMarker(ll,style(r,r.id===selId))});
+    lyr.on('click',()=>select(r.id));
+    lyr.bindTooltip(`#${r.id} · ${pretty(r.p.crop_type)} · ${statusOf(r)}`,{sticky:true});
+    group.addLayer(lyr);layers.set(r.id,lyr);
+  });
+  if(fit)fitAll();
+}
+function fitAll(){const b=group.getBounds();if(b.isValid())map.fitBounds(b,{padding:[40,40],maxZoom:17})}
+function restyle(){layers.forEach((lyr,id)=>{const r=all.find(x=>x.id===id);if(r){lyr.setStyle(style(r,id===selId));if(id===selId)lyr.bringToFront()}})}
+
+/* ── selection + detail ── */
+async function select(id,{fit=true,keepForm=false}={}){
+  selId=id;const r=all.find(x=>x.id===id);if(!r)return;
+  if(!keepForm){const v=r.p.validation;form=v?{verdict:v.status,conf:v.confidence,note:v.note||''}:{verdict:null,conf:0,note:''}}
+  document.querySelectorAll('.item').forEach(n=>n.classList.toggle('sel',+n.dataset.id===id));
+  const el=document.querySelector(`.item[data-id="${id}"]`);if(el)el.scrollIntoView({block:'nearest'});
+  restyle();
+  if(fit){const lyr=layers.get(id);if(lyr){if(lyr.getBounds&&lyr.getBounds().isValid()&&r.g.type!=='Point')map.fitBounds(lyr.getBounds(),{padding:[60,60],maxZoom:18});else map.setView(r.g.coordinates.slice().reverse(),Math.max(map.getZoom(),17))}}
+  r.photos=r.photos||null;renderDetail();
+  if(!r.photos){try{const d=await api('/fields/'+id+'/');r.photos=d.photos||[]}catch(e){r.photos=[]}if(selId===id)renderDetail()}
+}
+function row(k,v){return v===null||v===undefined||v===''?'':`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`}
+function photoUrl(u){return u+(u.includes('?')?'&':'?')+'token='+encodeURIComponent(token)}
+function renderDetail(){
+  const r=all.find(x=>x.id===selId);if(!r){$('detail').innerHTML='<div class="empty">Select a record from the list or the map to review it.</div>';return}
+  const p=r.p,st=statusOf(r),v=p.validation,rows=visible(),i=rows.findIndex(x=>x.id===r.id);
+  const photos=r.photos===null?'<div class="empty">Loading photos…</div>':r.photos.length?`<div class="photos">${r.photos.map(ph=>`<a href="${esc(photoUrl(ph.image_url))}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(photoUrl(ph.image_url))}" alt="Field photo"></a>`).join('')}</div>`:'<div style="color:var(--txt2);font-size:.75rem">No photos attached.</div>';
+  $('detail').innerHTML=`
+   <div class="nav"><button class="btn" onclick="step(-1)" ${i<=0?'disabled':''}>◀ Prev</button><button class="btn" onclick="step(1)" ${i<0||i>=rows.length-1?'disabled':''}>Next ▶</button><button class="btn" onclick="nextUnvalidated()" style="flex:1">Next unvalidated ⏭</button></div>
+   <h2>#${r.id} ${esc(pretty(p.crop_type))} <span class="chip ${st}">${st==='unvalidated'?'Unvalidated':'Validated · '+esc(st)}</span></h2>
+   <dl>${row('Survey',p.survey)}${row('Collected by',p.collected_by)}${row('Collected',p.collected_at&&new Date(p.collected_at).toLocaleString())}
+   ${row('Sector',pretty(p.sector))}${row('Season',pretty(p.season))}${row('Growth stage',pretty(p.growth_stage))}${row('Condition',pretty(p.crop_condition))}${row('Irrigation',pretty(p.irrigation))}
+   ${row('Planting date',p.planting_date)}${row('Harvest date',p.harvest_date)}${row('Area (ha)',p.area_ha)}${row('Seed (kg)',p.seed_used_kg)}${row('Fertiliser (kg)',p.fertiliser_used_kg)}
+   ${row('Yield (t)',p.yield_tonnes)}${row('Previous yield (t)',p.prev_yield_tonnes)}${row('Geometry',r.g.type)}${row('Notes',p.notes)}</dl>
+   ${photos}
+   ${v?`<div class="prev"><b>Current validation:</b> ${esc(pretty(v.status))} · ${'★'.repeat(v.confidence)}${'☆'.repeat(5-v.confidence)}<br>${v.validated_by?'by '+esc(v.validated_by)+' · ':''}${v.validated_at?esc(new Date(v.validated_at).toLocaleString()):''}${v.note?'<br><i>'+esc(v.note)+'</i>':''}</div>`:''}
+   <div class="form"><h3>${v?'Update validation':'Validate this record'}</h3>
+    <div class="verdicts">${['correct','incorrect','uncertain'].map(k=>`<button class="${k}${form.verdict===k?' on':''}" onclick="setVerdict('${k}')">${k==='correct'?'✅':k==='incorrect'?'❌':'❓'} ${pretty(k)}</button>`).join('')}</div>
+    <label class="lb">Confidence</label>
+    <div class="stars">${[1,2,3,4,5].map(n=>`<button class="${n<=form.conf?'on':''}" onclick="setConf(${n})" aria-label="${n} of 5">★</button>`).join('')}</div>
+    <label class="lb" for="note">Note (optional)</label>
+    <textarea id="note" maxlength="1000" oninput="form.note=this.value" placeholder="What did the imagery show?">${esc(form.note)}</textarea>
+    <div class="actions"><button class="btn primary" id="save" onclick="submitValidation()" ${form.verdict&&form.conf?'':'disabled'}>${v?'Update':'Save'} &amp; next</button></div>
+   </div>`;
+}
+function setVerdict(k){form.verdict=k;renderDetail()}
+function setConf(n){form.conf=n;renderDetail()}
+function step(d){const rows=visible(),i=rows.findIndex(x=>x.id===selId),n=rows[i+d];if(n)select(n.id)}
+function nextUnvalidated(from=selId){
+  const rows=visible(),i=Math.max(0,rows.findIndex(x=>x.id===from));
+  const n=[...rows.slice(i+1),...rows.slice(0,i)].find(x=>statusOf(x)==='unvalidated');
+  if(n)select(n.id);else toast('No more unvalidated records in this view.');
+}
+async function submitValidation(){
+  const r=all.find(x=>x.id===selId);if(!r||!form.verdict||!form.conf)return;
+  const btn=$('save');btn.disabled=true;
+  const rows=visible(),i=rows.findIndex(x=>x.id===r.id);
+  const next=[...rows.slice(i+1),...rows.slice(0,i)].find(x=>statusOf(x)==='unvalidated');
+  try{
+    await api('/fields/'+r.id+'/validate/',{method:'POST',body:JSON.stringify({status:form.verdict,confidence:form.conf,note:form.note})});
+    r.p.validation={status:form.verdict,confidence:form.conf,note:form.note,validated_by:me,validated_at:new Date().toISOString()};
+    toast(`#${r.id} validated as ${form.verdict}`);
+    if(next){render(false);select(next.id)}else{render(false);select(r.id,{fit:false});toast('All records in this view are validated.')}
+  }catch(e){btn.disabled=false;toast(e.status===403?'You are not allowed to validate records.':'Could not save: '+e.message);if(e.status===401)logout()}
+}
+
+/* ── events ── */
+$('list').addEventListener('click',e=>{const n=e.target.closest('.item');if(n)select(+n.dataset.id)});
+$('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b){tab=b.dataset.tab;render(true)}});
+['f-crop','f-collector','f-sort'].forEach(id=>$(id).addEventListener('change',()=>render(true)));
+$('f-q').addEventListener('input',()=>render(false));
+$('f-survey').addEventListener('change',()=>{selId=null;loadData()});
+
+(function boot(){
+  const t=sessionStorage.getItem('mon_token');
+  if(t&&REVIEWER(sessionStorage.getItem('mon_role'))){token=t;start(sessionStorage.getItem('mon_user')||'')}
+  else $('login').style.display='flex';
+})();
+</script>
+</body>
+</html>

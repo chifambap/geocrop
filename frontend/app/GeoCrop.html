@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"/>
+<link rel="icon" type="image/png" href="./src/img/zingsa_logo.png" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+<meta name="robots" content="noindex, nofollow"/>
+<title>Geo-Crop Collector</title>
+<link rel="stylesheet" href="./src/vendor/leaflet.css"/>
+<link rel="stylesheet" href="./src/vendor/leaflet.draw.css"/>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./src/css/styles.css?v=20250412"/>
+<style>
+  .gc-lang-select {
+    padding: .3rem .5rem; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--surface); font-family: var(--font); font-size: .78rem;
+    color: var(--txt); outline: none; cursor: pointer; font-weight: 600;
+  }
+  #gate-lang-bar { display: flex; justify-content: center; margin-top: .9rem; }
+</style>
+<script src="./src/js/i18n.js?v=20260706"></script>
+</head>
+<body>
+<div id="app">
+
+<!-- LOGIN GATE — full-screen blocker shown when not authenticated -->
+<div id="login-gate">
+  <div class="gate-card">
+    <div class="gate-header">
+      <img class="gate-logo" src="./src/img/zingsa_logo.png" alt="ZINGSA Logo"/>
+      <h1>Geo-Crop Collector</h1>
+      <p data-i18n="app.subtitle">Field data collection platform</p>
+    </div>
+    <div class="gate-body">
+      <div id="gate-error" class="gate-error"></div>
+      <form id="gate-form" onsubmit="handleGateLogin(event)">
+        <div class="gate-field">
+          <select id="gate-server-domain">
+            <option value="app.your-domain.com">app.your-domain.com</option>
+            <option value="your-domain.com">your-domain.com</option>
+          </select>
+        </div>
+        <div class="gate-field"><input type="text" id="gate-username" placeholder="Username" data-i18n-ph="field.username" required autocomplete="username"/></div>
+        <div class="gate-field"><input type="password" id="gate-password" placeholder="Password" data-i18n-ph="field.password" required autocomplete="current-password"/></div>
+        <button type="submit" class="gate-btn" id="gate-btn" data-i18n="auth.login">Login</button>
+      </form>
+      <p class="gate-register"><span data-i18n="gate.noaccount">Don't have an account?</span> <a href="#" onclick="hideLoginGate();openAuthModal();switchAuthTab('register');return false;" data-i18n="auth.register">Register</a></p>
+      <div id="gate-lang-bar" aria-label="Language selector"></div>
+    </div>
+  </div>
+</div>
+
+<!-- APP UNLOCK — cached JWT/session exists; app lock enabled; grace expired or resume -->
+<div id="app-unlock-gate" class="hidden" aria-modal="true" role="dialog" aria-labelledby="app-unlock-title">
+  <div class="gate-card">
+    <div class="gate-header">
+      <img class="gate-logo" src="./src/img/zingsa_logo.png" alt=""/>
+      <h1 id="app-unlock-title" data-i18n="unlock.title">Unlock app</h1>
+      <p data-i18n="unlock.sub">Enter your device PIN to use your saved session</p>
+    </div>
+    <div class="gate-body">
+      <div id="app-unlock-error" class="gate-error"></div>
+      <form id="app-unlock-form" onsubmit="handleAppUnlock(event)">
+        <div class="gate-field">
+          <input type="password" id="app-unlock-pin" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit PIN" data-i18n-ph="unlock.pin" maxlength="6" minlength="6" required/>
+        </div>
+        <button type="submit" class="gate-btn" id="app-unlock-btn" data-i18n="unlock.btn">Unlock</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Optional first-time prompt after server login -->
+<div id="pin-setup-modal" class="hidden" aria-modal="true">
+  <div class="gate-card" style="max-width:380px">
+    <div class="gate-header">
+      <h1 style="font-size:1.05rem" data-i18n="pin.protect">Protect this device?</h1>
+      <p style="font-size:.78rem" data-i18n="pin.protect.sub">Set a PIN so only you can open the app when your session is saved offline.</p>
+    </div>
+    <div class="gate-body">
+      <div class="gate-field"><input type="password" id="pin-setup-1" inputmode="numeric" placeholder="6-digit PIN" data-i18n-ph="unlock.pin" maxlength="6" minlength="6"/></div>
+      <div class="gate-field"><input type="password" id="pin-setup-2" inputmode="numeric" placeholder="Confirm 6-digit PIN" data-i18n-ph="pin.confirm" maxlength="6" minlength="6"/></div>
+      <button type="button" class="gate-btn" onclick="handlePinSetupSave(event)" data-i18n="pin.enable">Enable app lock</button>
+      <button type="button" class="gate-btn-secondary" onclick="closePinSetupModal(event)" data-i18n="pin.notnow">Not now</button>
+    </div>
+  </div>
+</div>
+
+<!-- AUTH MODAL -->
+<div id="auth-modal">
+  <div class="auth-box">
+    <div class="auth-header">
+      <h2>🔐 <span data-i18n="auth.account">Account</span></h2>
+      <button class="auth-close" onclick="closeAuthModal()">×</button>
+    </div>
+    <div class="auth-body">
+      <div class="auth-tabs" id="auth-tabs">
+        <div class="auth-tab active" onclick="switchAuthTab('login')" data-i18n="auth.login">Login</div>
+        <div class="auth-tab" onclick="switchAuthTab('register')" data-i18n="auth.register">Register</div>
+      </div>
+      <div class="auth-error" id="auth-error"></div>
+      <form class="auth-form show" id="form-login" onsubmit="handleLogin(event)">
+        <div class="f"><input type="text" id="login-username" placeholder=" " required/><label for="login-username" data-i18n="field.username">Username</label></div>
+        <div class="f"><input type="password" id="login-password" placeholder=" " required/><label for="login-password" data-i18n="field.password">Password</label></div>
+        <button type="submit" class="auth-btn-primary" id="login-btn" data-i18n="auth.login">Login</button>
+      </form>
+      <form class="auth-form" id="form-register" onsubmit="handleRegister(event)">
+        <div class="f"><input type="text" id="reg-username" placeholder=" " required/><label for="reg-username" data-i18n="field.username">Username</label></div>
+        <div class="f"><input type="email" id="reg-email" placeholder=" " required/><label for="reg-email" data-i18n="auth.email">Email</label></div>
+        <div class="f"><input type="password" id="reg-password" placeholder=" " required minlength="8"/><label for="reg-password" data-i18n="auth.password8">Password (min 8 chars)</label></div>
+        <div class="f"><input type="password" id="reg-password2" placeholder=" " required/><label for="reg-password2" data-i18n="auth.confirmpw">Confirm Password</label></div>
+        <div class="f"><input type="text" id="reg-org" placeholder=" "/><label for="reg-org" data-i18n="auth.org">Organisation (optional)</label></div>
+        <button type="submit" class="auth-btn-primary" id="reg-btn" data-i18n="auth.create">Create Account</button>
+      </form>
+      <div class="auth-form" id="form-pending">
+        <div style="text-align:center;padding:1rem 0">
+          <div style="font-size:2.5rem;margin-bottom:.8rem">⏳</div>
+          <div style="font-size:.95rem;font-weight:600;margin-bottom:.5rem" data-i18n="auth.submitted">Registration Submitted</div>
+          <p style="font-size:.82rem;color:var(--txt2);line-height:1.6" data-i18n="auth.pending">
+            Your account is pending admin approval. You will receive an email once your account has been approved.
+          </p>
+          <button class="auth-btn-primary" style="margin-top:1rem" onclick="switchAuthTab('login')" data-i18n="auth.backlogin">Back to Login</button>
+        </div>
+      </div>
+      <div class="auth-form" id="form-account">
+        <div class="auth-user-info">
+          <div class="auth-user-avatar" id="user-avatar">A</div>
+          <div class="auth-user-detail">
+            <div class="auth-user-name" id="user-name">Admin User</div>
+            <div class="auth-user-role" id="user-role" data-i18n="role.collector">Collector</div>
+          </div>
+        </div>
+        <div class="auth-info" data-i18n="auth.loggedin">You're logged in and can upload MBTiles, sync data, and validate entries.</div>
+        <div class="auth-app-lock" id="auth-app-lock-block">
+          <div style="font-size:.82rem;font-weight:600;margin-bottom:.35rem" data-i18n="auth.applock">App lock (this device)</div>
+          <p style="font-size:.72rem;color:var(--txt2);margin:0 0 .65rem;line-height:1.45">
+            Trust model: device unlock + this PIN. Cached identity is only shown after PIN when app lock is on.
+          </p>
+          <div id="app-lock-disabled-panel">
+            <div class="f"><input type="password" id="acct-pin-new" inputmode="numeric" placeholder=" " maxlength="6" minlength="6"/><label for="acct-pin-new" data-i18n="unlock.pin">6-digit PIN</label></div>
+            <div class="f"><input type="password" id="acct-pin-new2" inputmode="numeric" placeholder=" " maxlength="6" minlength="6"/><label for="acct-pin-new2" data-i18n="pin.confirmshort">Confirm PIN</label></div>
+            <button type="button" class="auth-btn-primary" style="margin-top:.4rem" onclick="handleAccountEnableAppLock(event)" data-i18n="pin.enable">Enable app lock</button>
+          </div>
+          <div id="app-lock-enabled-panel" style="display:none">
+            <p style="font-size:.75rem;color:var(--earth);margin:0 0 .5rem" data-i18n="auth.applock.on">App lock is enabled.</p>
+            <button type="button" class="auth-btn-secondary" onclick="handleAccountDisableAppLock(event)" data-i18n="auth.applock.disable">Disable app lock</button>
+          </div>
+        </div>
+        <button class="auth-btn-logout" onclick="handleLogout()">🚪 <span data-i18n="auth.logout">Logout</span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- SURVEY MANAGER MODAL -->
+<div id="survey-modal">
+  <div class="auth-box" style="max-width:420px">
+    <div class="auth-header">
+      <h2>📋 <span data-i18n="nav.surveys">Surveys</span></h2>
+      <button class="auth-close" onclick="closeSurveyManager()">×</button>
+    </div>
+    <div class="auth-body">
+      <div style="display:flex;gap:.5rem;margin-bottom:1rem">
+        <input type="text" id="new-survey-name" placeholder="New survey name" data-i18n-ph="survey.newname" class="survey-input" style="flex:1;padding:.6rem .8rem;border:1px solid var(--border);border-radius:8px;font-family:var(--font);font-size:.85rem"/>
+        <button onclick="createSurvey()" class="auth-btn-primary" style="padding:.6rem 1rem;white-space:nowrap" data-i18n="survey.create">+ Create</button>
+      </div>
+      <div id="survey-list" style="max-height:300px;overflow-y:auto"></div>
+    </div>
+  </div>
+</div>
+
+<div id="offline-bar" data-i18n="bar.offline">Offline — data is saved locally</div>
+<div id="offline-auth-bar" data-i18n="bar.offlineauth">Offline session — data saved locally, will sync when online</div>
+<div id="update-bar" style="display:none">
+  🔄 <span data-i18n="bar.newversion">New version available</span> (<span id="update-version"></span>) —
+  <a id="update-link" href="#" style="color:#fff;font-weight:700;text-decoration:underline" data-i18n="bar.updatenow">Update now</a>
+  <button onclick="this.parentElement.style.display='none'" style="background:none;border:none;color:#fff;font-size:1.1rem;cursor:pointer;margin-left:.5rem">×</button>
+</div>
+
+<header>
+  <div class="hd-logo"><img src="./src/img/zingsa_logo.png" alt="ZINGSA" style="width:32px;height:32px;border-radius:8px"></div>
+  <div class="hd-title">
+    <h1>Geo-Crop Collector</h1>
+    <p data-i18n="app.reftool">Field Reference Data Tool</p>
+  </div>
+  <div class="hd-gap"></div>
+  <button class="hd-pill active" id="hd-collect" onclick="setMode('collect')">✏️ <span data-i18n="nav.collect">Collect</span></button>
+  <button class="hd-pill" id="hd-validate" onclick="setMode('validate')">✅ <span data-i18n="nav.validate">Validate</span></button>
+  <button class="hd-pill" id="hd-offline" onclick="toggleOfflineMode()" title="Toggle offline mode" data-i18n="nav.online">Online</button>
+  <button class="hd-pill" id="account-btn" onclick="openAuthModal()" title="Account" data-i18n="auth.login">Login</button>
+  <button class="hd-pill" id="theme-btn" onclick="toggleTheme()" title="Toggle theme" data-i18n="nav.theme">Theme</button>
+  <button class="hd-pill" id="surveys-btn" onclick="openSurveyManager()" title="Manage Surveys" style="display:none" data-i18n="nav.surveys">Surveys</button>
+  <button class="hd-pill" id="compass-btn" type="button" onclick="toggleCompass()" aria-label="Toggle compass" title="Toggle compass" data-i18n="nav.compass">Compass</button>
+  <a href="/download/" class="hd-pill" id="dl-btn" title="Download Android App" style="text-decoration:none" data-i18n="nav.app">App</a>
+  <span id="hd-lang-bar" style="display:flex;align-items:center;margin-left:.35rem"></span>
+</header>
+
+<div id="main">
+  <div id="map-wrap">
+    <button id="header-toggle-btn" onclick="toggleHeader()" title="Show/hide header">☰</button>
+    <div id="map"></div>
+    <div id="draw-hint" data-i18n="map.drawhint">👆🏻 Use the toolbar to draw a polygon or place a marker on the map</div>
+    <button id="locate-btn" onclick="locateUser()" title="Show my location">🌐</button>
+    <button id="select-btn" onclick="toggleSelectMode()" title="Select feature for validation">👆🏻</button>
+    <button id="sidebar-toggle" onclick="toggleSidebar()">📋 <span data-i18n="map.showpanel">Show Panel</span></button>
+    <div id="compass-rose" title="Click to reset north">
+      <svg viewBox="0 0 120 120" width="62" height="62">
+        <circle cx="60" cy="60" r="58" fill="var(--surface)" stroke="var(--border)" stroke-width="2" opacity="0.92"/>
+        <!-- North arrow -->
+        <polygon points="60,10 53,50 67,50" fill="var(--earth)"/>
+        <!-- South arrow -->
+        <polygon points="60,110 53,70 67,70" fill="var(--txt2)" opacity="0.4"/>
+        <!-- East tick -->
+        <line x1="108" y1="60" x2="95" y2="60" stroke="var(--border)" stroke-width="2"/>
+        <!-- West tick -->
+        <line x1="12" y1="60" x2="25" y2="60" stroke="var(--border)" stroke-width="2"/>
+        <!-- N S E W labels -->
+        <text x="60" y="28" text-anchor="middle" font-size="13" font-weight="700" fill="var(--earth)" font-family="var(--font)">N</text>
+        <text x="60" y="100" text-anchor="middle" font-size="10" fill="var(--txt2)" font-family="var(--font)">S</text>
+        <text x="101" y="64" text-anchor="middle" font-size="10" fill="var(--txt2)" font-family="var(--font)">E</text>
+        <text x="19" y="64" text-anchor="middle" font-size="10" fill="var(--txt2)" font-family="var(--font)">W</text>
+        <!-- Center dot -->
+        <circle cx="60" cy="60" r="3.5" fill="var(--earth)"/>
+      </svg>
+    </div>
+    <div id="map-quick-actions">
+      <button onclick="toggleTheme()" title="Toggle theme" id="map-theme-btn">🌙</button>
+      <button onclick="toggleCompass()" title="Toggle compass" id="map-compass-btn">🧭</button>
+      <button onclick="toggleRotation()" title="Toggle map rotation" id="map-rotate-btn">🔓</button>
+    </div>
+    <div id="map-overlay">
+      <div class="m-chip"><span class="m-dot green" id="conn-dot"></span><span id="conn-lbl" data-i18n="nav.online">Online</span></div>
+      <div class="m-chip" id="chip-total" style="display:none">🌾 <span id="chip-total-val">0</span> <span data-i18n="chip.entries">entries</span></div>
+      <div class="m-chip" id="chip-val" style="display:none">✅ <span id="chip-val-n">0</span> <span data-i18n="chip.validated">validated</span></div>
+      <div id="coords-chip">🌐<span id="coords-text">—</span></div>
+    </div>
+  </div>
+
+  <div id="sidebar">
+    <div class="tab-bar">
+      <div class="tab active" id="tab-collect" onclick="showPanel('collect')">✏️ <span data-i18n="tab.collect">Collect</span></div>
+      <div class="tab" id="tab-validate" onclick="showPanel('validate')">✅ <span data-i18n="tab.validate">Validate</span></div>
+      <div class="tab" id="tab-entries" onclick="showPanel('entries')">
+        📋 <span data-i18n="tab.entries">Entries</span> <span class="tab-badge" id="tab-badge">0</span>
+      </div>
+      <div class="tab" id="tab-export" onclick="showPanel('export')" data-i18n="tab.upload">Upload</div>
+      <div class="tab" id="tab-sent" onclick="showPanel('sent')">📤 <span data-i18n="tab.sent">Sent</span></div>
+    </div>
+
+    <!-- COLLECT PANEL -->
+    <div class="panel show" id="panel-collect">
+      <div class="stats-strip">
+        <div class="stat-cell"><div class="stat-val" id="s-total">0</div><div class="stat-lbl" data-i18n="stat.total">Total</div></div>
+        <div class="stat-cell"><div class="stat-val" id="s-val">0</div><div class="stat-lbl" data-i18n="stat.validated">Validated</div></div>
+        <div class="stat-cell"><div class="stat-val" id="s-poly">0</div><div class="stat-lbl" data-i18n="stat.fields">Fields</div></div>
+      </div>
+
+      <div class="notice notice-draw">
+        <span class="ni"></span>
+        <span data-i18n-html="collect.drawnotice">Use the map toolbar to <strong>draw a polygon</strong> around a field or <strong>drop a marker</strong>, then complete the form below and save.</span>
+      </div>
+
+      <div class="card">
+        <div class="card-title">🌱 <span data-i18n="collect.details">Field Details</span></div>
+
+        <div class="f" id="f-survey">
+          <select id="survey-select">
+            <option value="" disabled selected></option>
+          </select>
+          <label for="survey-select" data-i18n="collect.survey">Survey *</label>
+        </div>
+
+        <div class="f" id="f-sector">
+          <select id="crop-sector" onchange="toggleSectorOther(this.value)">
+            <option value="" disabled selected></option>
+            <option value="lscfa" data-i18n="sector.lscfa">LSCFA</option>
+            <option value="a2" data-i18n="sector.a2">A2</option>
+            <option value="a1" data-i18n="sector.a1">A1</option>
+            <option value="sscfa" data-i18n="sector.sscfa">SSCFA</option>
+            <option value="or" data-i18n="sector.or">OR</option>
+            <option value="ca" data-i18n="sector.ca">CA</option>
+            <option value="peri_urban" data-i18n="sector.peri_urban">Peri urban</option>
+            <option value="other" data-i18n="sector.other">Other</option>
+          </select>
+          <label for="crop-sector" data-i18n="collect.sector">Sector *</label>
+        </div>
+        <div class="f" id="f-sector-other" style="display:none">
+          <input type="text" id="crop-sector-other" placeholder=" "/>
+          <label for="crop-sector-other" data-i18n="collect.sector.other">Specify sector</label>
+        </div>
+
+        <!-- MULTI-CROP PICKER -->
+        <div id="crop-picker-wrap">
+          <div class="section-lbl" style="margin-bottom:.3rem" data-i18n="collect.croptypes">Crop Type(s) *</div>
+          <button type="button" id="crop-picker-toggle" onclick="toggleCropPicker()" data-i18n="collect.selectcrops">Select crops…</button>
+          <div id="crop-picker-dropdown" style="display:none" onchange="updateCropPickerUI()">
+            <label class="crop-check-item"><input type="checkbox" value="maize">🌽 <span data-i18n="crop.maize">Maize</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="tobacco">🍃 <span data-i18n="crop.tobacco">Tobacco</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="sesame">🌿 <span data-i18n="crop.sesame">Sesame</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="sorghum">🌾 <span data-i18n="crop.sorghum">Sorghum</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="cotton">☁️ <span data-i18n="crop.cotton">Cotton</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="pearl_millet">🌾 <span data-i18n="crop.pearl_millet">Pearl Millet</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="groundnut">🥜 <span data-i18n="crop.groundnut">Groundnut</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="soyabean">🫘 <span data-i18n="crop.soyabean">Soyabean</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="finger_millet">🌾 <span data-i18n="crop.finger_millet">Finger Millet</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="potato">🥔 <span data-i18n="crop.potato">Potato</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="sunflower">🌻 <span data-i18n="crop.sunflower">Sunflower</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="tea">🍵 <span data-i18n="crop.tea">Tea</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="pepper">🌶️ <span data-i18n="crop.pepper">Pepper</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="roundnut">🥜 <span data-i18n="crop.roundnut">Roundnut</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="sugarcane">🎋 <span data-i18n="crop.sugarcane">Sugarcane</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="cabbage">🥬 <span data-i18n="crop.cabbage">Cabbage</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="banana">🍌 <span data-i18n="crop.banana">Banana</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="tomato">🍅 <span data-i18n="crop.tomato">Tomato</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="sugarbean">🫘 <span data-i18n="crop.sugarbean">Sugarbean</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="macademia">🌰 <span data-i18n="crop.macademia">Macademia</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="bambaranuts">🥜 <span data-i18n="crop.bambaranuts">Bambaranuts</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="cowpea">🫛 <span data-i18n="crop.cowpea">Cowpea</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="paprika">🌶️ <span data-i18n="crop.paprika">Paprika</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="rice">🍚 <span data-i18n="crop.rice">Rice</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="cassava">🍠 <span data-i18n="crop.cassava">Cassava</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="chick_pea">🫘 <span data-i18n="crop.chick_pea">Chick Pea</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="pigeon_pea">🫛 <span data-i18n="crop.pigeon_pea">Pigeon Pea</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="summer_wheat">🌾 <span data-i18n="crop.summer_wheat">Summer Wheat</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="caster_beans">🫘 <span data-i18n="crop.caster_beans">Caster Beans</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="cocoyam">🍠 <span data-i18n="crop.cocoyam">Cocoyam</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="tsenza">🍠 <span data-i18n="crop.tsenza">Tsenza</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="wheat">🌾 <span data-i18n="crop.wheat">Wheat</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="barley">🌾 <span data-i18n="crop.barley">Barley</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="pea">🫛 <span data-i18n="crop.pea">Pea</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="blueberry">🫐 <span data-i18n="crop.blueberry">Blueberry</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="mango">🥭 <span data-i18n="crop.mango">Mango</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="guava">🍈 <span data-i18n="crop.guava">Guava</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="coffee">☕ <span data-i18n="crop.coffee">Coffee</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="lemon">🍋 <span data-i18n="crop.lemon">Lemon</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="orange">🍊 <span data-i18n="crop.orange">Orange</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="other_citrus">🌳 <span data-i18n="crop.other_citrus">Other Citrus</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="pasture_fodder">🌱 <span data-i18n="crop.pasture_fodder">Pasture/Fodder</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="fallow">🟫 <span data-i18n="crop.fallow">Fallow</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="other_legumes">🫛 <span data-i18n="crop.other_legumes">Other legumes</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="vegetables">🥕 <span data-i18n="crop.vegetables">Vegetables</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="intercrop">🔀 <span data-i18n="crop.intercrop">Intercrop</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="oats">🌾 <span data-i18n="crop.oats">Oats</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="sweet_potato">🍠 <span data-i18n="crop.sweet_potato">Sweet Potato</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="onion">🧅 <span data-i18n="crop.onion">Onion</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="rape_kale">🥬 <span data-i18n="crop.rape_kale">Rape/Kale</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="spinach">🍃 <span data-i18n="crop.spinach">Spinach/Leafy Vegetables</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="carrot">🥕 <span data-i18n="crop.carrot">Carrot</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="lettuce">🥬 <span data-i18n="crop.lettuce">Lettuce</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="broccoli">🥦 <span data-i18n="crop.broccoli">Broccoli</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="cauliflower">🥦 <span data-i18n="crop.cauliflower">Cauliflower</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="green_beans">🫛 <span data-i18n="crop.green_beans">Green Beans</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="okra">🌿 <span data-i18n="crop.okra">Okra</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="chilli">🌶️ <span data-i18n="crop.chilli">Chilli</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="eggplant">🍆 <span data-i18n="crop.eggplant">Eggplant</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="cucumber">🥒 <span data-i18n="crop.cucumber">Cucumber</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="pumpkin">🎃 <span data-i18n="crop.pumpkin">Pumpkin/Squash</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="watermelon">🍉 <span data-i18n="crop.watermelon">Watermelon</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="beetroot">🌱 <span data-i18n="crop.beetroot">Beetroot</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="herbs">🌿 <span data-i18n="crop.herbs">Herbs</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="apple">🍎 <span data-i18n="crop.apple">Apple/Deciduous Fruit</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="strawberry">🍓 <span data-i18n="crop.strawberry">Strawberry</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="woodland">🌳 <span data-i18n="crop.woodland">Woodland</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="shrubland">🌿 <span data-i18n="crop.shrubland">Shrubland/Bushland</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="grassland">🌱 <span data-i18n="crop.grassland">Grassland</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="barefield">🟤 <span data-i18n="crop.barefield">Bare Field/Cultivated</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="water_body">🌊 <span data-i18n="crop.water_body">Water Body</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="wetland">🪷 <span data-i18n="crop.wetland">Wetland</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="built_up">🏘️ <span data-i18n="crop.built_up">Built-up</span></label>
+            <label class="crop-check-item"><input type="checkbox" value="other">🌿 <span data-i18n="crop.other">Other crop</span></label>
+          </div>
+          <div id="crop-chips"></div>
+          <button type="button" class="btn btn-primary" id="start-capture-btn" onclick="startMultiCropWizard()" style="display:none;width:100%;margin-top:.5rem">Start Capture</button>
+        </div>
+
+        <!-- WIZARD PROGRESS (shown during multi-crop capture) -->
+        <div id="crop-wizard-bar" style="display:none">
+          <div id="wizard-progress-text"></div>
+          <div id="wizard-progress-track"><div id="wizard-progress-fill"></div></div>
+        </div>
+
+        <div id="geom-capture-section">
+          <div id="geom-status-chip" class="geom-status warn">⚠️ No geometry — draw on map or use buttons below</div>
+          <div class="geom-btn-row">
+            <button type="button" onclick="startDrawFromForm('polygon')">Draw Polygon</button>
+            <button type="button" onclick="startDrawFromForm('marker')">Capture Point</button>
+          </div>
+        </div>
+
+        <div class="f" id="f-season">
+          <select id="crop-season">
+            <option value="" disabled selected></option>
+            <option value="main" data-i18n="season.main">Main Season</option>
+            <option value="secondary" data-i18n="season.secondary">Secondary Season</option>
+            <option value="irrigated" data-i18n="season.irrigated">Irrigated (Off-season)</option>
+          </select>
+          <label for="crop-season" data-i18n="collect.season">Season</label>
+        </div>
+
+        <div class="f">
+          <input type="date" id="planting-date" placeholder=" "/>
+          <label for="planting-date" data-i18n="collect.plantdate">Planting Date</label>
+        </div>
+
+        <div class="f">
+          <input type="date" id="harvest-date" placeholder=" "/>
+          <label for="harvest-date" data-i18n="collect.harvestdate">Harvest Date</label>
+        </div>
+
+        <div class="f" id="f-growth">
+          <select id="growth-stage">
+            <option value="" disabled selected></option>
+            <option value="emergence" data-i18n="growth.emergence">Emergence</option>
+            <option value="early_vegetative" data-i18n="growth.early_vegetative">Early Vegetative</option>
+            <option value="late_vegetative" data-i18n="growth.late_vegetative">Late Vegetative</option>
+            <option value="early_productive" data-i18n="growth.early_productive">Early Productive</option>
+            <option value="late_reproductive" data-i18n="growth.late_reproductive">Late Reproductive</option>
+            <option value="maturity" data-i18n="growth.maturity">Maturity</option>
+            <option value="senescence" data-i18n="growth.senescence">Senescence</option>
+            <option value="harvested" data-i18n="growth.harvested">Harvested</option>
+          </select>
+          <label for="growth-stage" data-i18n="collect.growth">Growth Stage</label>
+        </div>
+
+        <div class="f" id="f-condition">
+          <select id="crop-condition">
+            <option value="" disabled selected></option>
+            <option value="permanent_wilting" data-i18n="cond.permanent_wilting">Permanent Wilting</option>
+            <option value="temporary_wilting" data-i18n="cond.temporary_wilting">Temporary Wilting</option>
+            <option value="poor" data-i18n="cond.poor">Poor</option>
+            <option value="fair" data-i18n="cond.fair">Fair</option>
+            <option value="good" data-i18n="cond.good">Good</option>
+            <option value="leached_waterlogged" data-i18n="cond.leached_waterlogged">Leeached/Waterlogged</option>
+          </select>
+          <label for="crop-condition" data-i18n="collect.condition">Crop Condition</label>
+        </div>
+
+        <div class="f" id="f-irr">
+          <select id="irrigation">
+            <option value="" disabled selected></option>
+            <option value="rainfed" data-i18n="irr.rainfed" data-i18n-prefix="💧 ">Rainfed</option>
+            <option value="irrigated" data-i18n="irr.irrigated" data-i18n-prefix="🚿 ">Irrigated</option>
+            <option value="unknown" data-i18n="irr.unknown" data-i18n-prefix="❓ ">Unknown</option>
+          </select>
+          <label for="irrigation" data-i18n="collect.irrigation">Irrigation</label>
+        </div>
+
+        <div class="f">
+          <textarea id="notes" placeholder=" " rows="2"></textarea>
+          <label for="notes" data-i18n="collect.notes">Observation Notes</label>
+        </div>
+
+        <div class="f">
+          <input type="number" id="area-ha" placeholder=" " step="0.01" min="0"/>
+          <label for="area-ha" data-i18n="collect.area">Area (Ha)</label>
+        </div>
+
+        <div class="f">
+          <input type="number" id="seed-used-kg" placeholder=" " step="0.01" min="0"/>
+          <label for="seed-used-kg" data-i18n="collect.seed">Seed Used (kg)</label>
+        </div>
+
+        <div class="f">
+          <input type="number" id="fertiliser-used-kg" placeholder=" " step="0.01" min="0"/>
+          <label for="fertiliser-used-kg" data-i18n="collect.fert">Fertiliser Used (kg)</label>
+        </div>
+
+        <div class="f">
+          <input type="number" id="yield-tonnes" placeholder=" " step="0.01" min="0"/>
+          <label for="yield-tonnes" data-i18n="collect.yield">Expected Yield (tonnes/ha)</label>
+        </div>
+
+        <div class="f">
+          <input type="number" id="prev-yield-tonnes" placeholder=" " step="0.01" min="0"/>
+          <label for="prev-yield-tonnes" data-i18n="collect.prevyield">Previous Year Yield (tonnes/ha)</label>
+        </div>
+
+        <label class="f-file" for="photo-input">
+          📷 <span id="photo-label" data-i18n="collect.photos">Attach field photos (optional)</span>
+          <input type="file" id="photo-input" accept="image/*" multiple capture="environment" onchange="previewPhotos(this)"/>
+        </label>
+        <div id="photo-previews"></div>
+
+        <button class="btn btn-primary" style="margin-top:.8rem" id="save-entry-btn" onclick="saveCurrentCrop()">💾 <span data-i18n="collect.save">Save Entry</span></button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">🎨 <span data-i18n="collect.legend">Map Legend</span></div>
+        <div class="legend" id="legend-list"><div style="font-size:.75rem;color:var(--txt2)" data-i18n="collect.nocrops">No crops mapped yet.</div></div>
+      </div>
+    </div>
+
+    <!-- VALIDATE PANEL -->
+    <div class="panel" id="panel-validate">
+      <div class="notice notice-info">
+        <span class="ni">ℹ️</span>
+        <span data-i18n-html="validate.hint">Click <strong>Validate</strong> mode in the header, then <strong>click any field</strong> on the map to select it for review.</span>
+      </div>
+
+      <div id="validate-selected">
+        <span data-i18n="validate.selected">Selected:</span> <strong id="val-feat-name">—</strong>
+      </div>
+
+      <div class="card">
+        <div class="card-title">✅ <span data-i18n="validate.form">Validation Form</span></div>
+
+        <div class="f sv">
+          <select id="v-status">
+            <option value="" disabled selected></option>
+            <option value="correct" data-i18n="vstatus.correct" data-i18n-prefix="✅ ">Correct</option>
+            <option value="incorrect" data-i18n="vstatus.incorrect" data-i18n-prefix="❌ ">Incorrect</option>
+            <option value="uncertain" data-i18n="vstatus.uncertain" data-i18n-prefix="❓ ">Uncertain</option>
+          </select>
+          <label data-i18n="validate.status">Validation Status *</label>
+        </div>
+
+        <div class="f sv">
+          <select id="v-confidence">
+            <option value="" disabled selected></option>
+            <option value="5" data-i18n="conf.5" data-i18n-prefix="⭐⭐⭐⭐⭐ ">Very Sure</option>
+            <option value="4" data-i18n="conf.4" data-i18n-prefix="⭐⭐⭐⭐ ">Sure</option>
+            <option value="3" data-i18n="conf.3" data-i18n-prefix="⭐⭐⭐ ">Moderate</option>
+            <option value="2" data-i18n="conf.2" data-i18n-prefix="⭐⭐ ">Uncertain</option>
+            <option value="1" data-i18n="conf.1" data-i18n-prefix="⭐ ">Very Uncertain</option>
+          </select>
+          <label data-i18n="validate.confidence">Confidence Level *</label>
+        </div>
+
+        <div class="f">
+          <textarea id="v-note" placeholder=" " rows="2"></textarea>
+          <label data-i18n="validate.note">Validator Note</label>
+        </div>
+
+        <label class="f-file" for="v-photo">
+          📷 <span data-i18n="validate.evidence">Evidence photos</span>
+          <input type="file" id="v-photo" accept="image/*" multiple capture="environment"/>
+        </label>
+
+        <button class="btn btn-primary" style="margin-top:.8rem" onclick="submitValidation()">✅ <span data-i18n="validate.submit">Submit Validation</span></button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">📊 <span data-i18n="validate.stats">Validation Stats</span></div>
+        <div class="stats-strip">
+          <div class="stat-cell"><div class="stat-val" id="v-correct">0</div><div class="stat-lbl" data-i18n="vstatus.correct">Correct</div></div>
+          <div class="stat-cell"><div class="stat-val" id="v-incorrect">0</div><div class="stat-lbl" data-i18n="vstatus.incorrect">Incorrect</div></div>
+          <div class="stat-cell"><div class="stat-val" id="v-uncertain">0</div><div class="stat-lbl" data-i18n="vstatus.uncertain">Uncertain</div></div>
+        </div>
+        <div class="prog-wrap"><div class="prog-bar" id="v-prog" style="width:0%"></div></div>
+        <div style="font-size:.7rem;color:var(--txt2);text-align:right" id="v-pct">0%<span data-i18n="validate.pctsuffix"> validated</span></div>
+      </div>
+    </div>
+
+    <!-- ENTRIES PANEL -->
+    <div class="panel" id="panel-entries">
+      <div class="f" style="margin-bottom:.6rem">
+        <input type="text" id="search-input" placeholder=" " oninput="renderEntries()"/>
+        <label>🔍 <span data-i18n="entries.search">Search entries…</span></label>
+      </div>
+      <div class="f sv" style="margin-bottom:.6rem">
+        <select id="filter-status" onchange="renderEntries()" aria-label="Validation status">
+          <option value="" data-i18n="entries.allstatus">All</option>
+          <option value="unvalidated" data-i18n="entries.unvalidated">Unvalidated</option>
+          <option value="validated" data-i18n="entries.validatedopt">Validated</option>
+        </select>
+      </div>
+      <div class="f sv" style="margin-bottom:.85rem">
+        <select id="filter-crop" onchange="renderEntries()">
+          <option value="" data-i18n="entries.allcrops">All crops</option>
+          <option value="maize" data-i18n="crop.maize">Maize</option>
+          <option value="tobacco" data-i18n="crop.tobacco">Tobacco</option>
+          <option value="sesame" data-i18n="crop.sesame">Sesame</option>
+          <option value="sorghum" data-i18n="crop.sorghum">Sorghum</option>
+          <option value="cotton" data-i18n="crop.cotton">Cotton</option>
+          <option value="pearl_millet" data-i18n="crop.pearl_millet">Pearl Millet</option>
+          <option value="groundnut" data-i18n="crop.groundnut">Groundnut</option>
+          <option value="soyabean" data-i18n="crop.soyabean">Soyabean</option>
+          <option value="finger_millet" data-i18n="crop.finger_millet">Finger millet</option>
+          <option value="potato" data-i18n="crop.potato">Potato</option>
+          <option value="sunflower" data-i18n="crop.sunflower">Sunflower</option>
+          <option value="tea" data-i18n="crop.tea">Tea</option>
+          <option value="pepper" data-i18n="crop.pepper">Pepper</option>
+          <option value="roundnut" data-i18n="crop.roundnut">Roundnut</option>
+          <option value="sugarcane" data-i18n="crop.sugarcane">Sugarcane</option>
+          <option value="cabbage" data-i18n="crop.cabbage">Cabbage</option>
+          <option value="banana" data-i18n="crop.banana">Banana</option>
+          <option value="tomato" data-i18n="crop.tomato">Tomato</option>
+          <option value="sugarbean" data-i18n="crop.sugarbean">Sugarbean</option>
+          <option value="macademia" data-i18n="crop.macademia">Macademia</option>
+          <option value="bambaranuts" data-i18n="crop.bambaranuts">Bambaranuts</option>
+          <option value="cowpea" data-i18n="crop.cowpea">African Pea/Cowpea</option>
+          <option value="paprika" data-i18n="crop.paprika">Paprika</option>
+          <option value="rice" data-i18n="crop.rice">Rice</option>
+          <option value="cassava" data-i18n="crop.cassava">Cassava</option>
+          <option value="chick_pea" data-i18n="crop.chick_pea">Chick Pea</option>
+          <option value="pigeon_pea" data-i18n="crop.pigeon_pea">Pigeon Pea</option>
+          <option value="summer_wheat" data-i18n="crop.summer_wheat">Summer Wheat</option>
+          <option value="caster_beans" data-i18n="crop.caster_beans">Caster Beans</option>
+          <option value="cocoyam" data-i18n="crop.cocoyam">Cocoyam</option>
+          <option value="tsenza" data-i18n="crop.tsenza">Tsenza</option>
+          <option value="wheat" data-i18n="crop.wheat">Wheat</option>
+          <option value="barley" data-i18n="crop.barley">Barley</option>
+          <option value="pea" data-i18n="crop.pea">Pea</option>
+          <option value="blueberry" data-i18n="crop.blueberry">Blueberry</option>
+          <option value="mango" data-i18n="crop.mango">Mango</option>
+          <option value="guava" data-i18n="crop.guava">Guava</option>
+          <option value="coffee" data-i18n="crop.coffee">Coffee</option>
+          <option value="lemon" data-i18n="crop.lemon">Lemon</option>
+          <option value="orange" data-i18n="crop.orange">Orange</option>
+          <option value="other_citrus" data-i18n="crop.other_citrus">Other Citrus</option>
+          <option value="pasture_fodder" data-i18n="crop.pasture_fodder">Pasture/Fodder</option>
+          <option value="fallow" data-i18n="crop.fallow">Fallow</option>
+          <option value="other_legumes" data-i18n="crop.other_legumes">Other legumes</option>
+          <option value="vegetables" data-i18n="crop.vegetables">Vegetables</option>
+          <option value="intercrop" data-i18n="crop.intercrop">Intercrop</option>
+          <option value="oats" data-i18n="crop.oats">Oats</option>
+          <option value="sweet_potato" data-i18n="crop.sweet_potato">Sweet Potato</option>
+          <option value="onion" data-i18n="crop.onion">Onion</option>
+          <option value="rape_kale" data-i18n="crop.rape_kale">Rape/Kale</option>
+          <option value="spinach" data-i18n="crop.spinach">Spinach/Leafy Vegetables</option>
+          <option value="carrot" data-i18n="crop.carrot">Carrot</option>
+          <option value="lettuce" data-i18n="crop.lettuce">Lettuce</option>
+          <option value="broccoli" data-i18n="crop.broccoli">Broccoli</option>
+          <option value="cauliflower" data-i18n="crop.cauliflower">Cauliflower</option>
+          <option value="green_beans" data-i18n="crop.green_beans">Green Beans</option>
+          <option value="okra" data-i18n="crop.okra">Okra</option>
+          <option value="chilli" data-i18n="crop.chilli">Chilli</option>
+          <option value="eggplant" data-i18n="crop.eggplant">Eggplant</option>
+          <option value="cucumber" data-i18n="crop.cucumber">Cucumber</option>
+          <option value="pumpkin" data-i18n="crop.pumpkin">Pumpkin/Squash</option>
+          <option value="watermelon" data-i18n="crop.watermelon">Watermelon</option>
+          <option value="beetroot" data-i18n="crop.beetroot">Beetroot</option>
+          <option value="herbs" data-i18n="crop.herbs">Herbs</option>
+          <option value="apple" data-i18n="crop.apple">Apple/Deciduous Fruit</option>
+          <option value="strawberry" data-i18n="crop.strawberry">Strawberry</option>
+          <option value="woodland" data-i18n="crop.woodland">Woodland</option>
+          <option value="shrubland" data-i18n="crop.shrubland">Shrubland/Bushland</option>
+          <option value="grassland" data-i18n="crop.grassland">Grassland</option>
+          <option value="barefield" data-i18n="crop.barefield">Bare Field/Cultivated</option>
+          <option value="water_body" data-i18n="crop.water_body">Water Body</option>
+          <option value="wetland" data-i18n="crop.wetland">Wetland</option>
+          <option value="built_up" data-i18n="crop.built_up">Built-up</option>
+          <option value="other" data-i18n="crop.other">Other crop</option>
+        </select>
+        <label data-i18n="entries.filtercrop">Filter by crop</label>
+      </div>
+      <div id="entries-list"></div>
+    </div>
+
+    <!-- UPLOAD PANEL -->
+    <div class="panel" id="panel-export">
+
+      <!-- ── MBTiles Map Layers ── -->
+      <div class="card">
+        <div class="card-title">🗺️ <span data-i18n="upload.mbtiles">MBTiles Map Layers</span></div>
+
+        <!-- Admin: Upload to Server -->
+        <div id="mbt-admin-upload" style="display:none">
+          <p style="font-size:.78rem;color:var(--txt2);margin-bottom:.85rem" data-i18n-html="upload.mbt.admindesc">
+            Upload a <code>.mbtiles</code> file to the server (visible to all users).
+          </p>
+          <div class="f" id="f-mbt-name">
+            <input type="text" id="mbt-name" placeholder=" "/>
+            <label for="mbt-name" data-i18n="upload.layername">Layer name</label>
+          </div>
+          <label class="f-file" for="mbt-file-input" style="margin-bottom:.7rem">
+            📂 <span id="mbt-file-label" data-i18n="upload.choosembt">Choose .mbtiles file…</span>
+            <input type="file" id="mbt-file-input" accept=".mbtiles"
+                   onchange="onMBTilesFileChosen(this)"/>
+          </label>
+          <button class="btn btn-primary" id="mbt-upload-btn" onclick="uploadMBTiles()" style="margin-bottom:.85rem">
+            ⬆️ <span data-i18n="upload.toserver">Upload to Server</span>
+          </button>
+        </div>
+
+        <!-- Collector: Import to Device -->
+        <div id="mbt-local-import" style="display:none">
+          <p style="font-size:.78rem;color:var(--txt2);margin-bottom:.85rem" data-i18n-html="upload.mbt.localdesc">
+            Import a <code>.mbtiles</code> file to your device for offline use.
+          </p>
+          <div class="f" id="f-local-mbt-name">
+            <input type="text" id="local-mbt-name" placeholder=" "/>
+            <label for="local-mbt-name" data-i18n="upload.layername">Layer name</label>
+          </div>
+          <!-- Web-only file input (hidden on Capacitor via JS) -->
+          <label class="f-file" for="local-mbt-file-input" id="local-mbt-file-picker" style="margin-bottom:.7rem">
+            📂 <span id="local-mbt-file-label" data-i18n="upload.choosembt">Choose .mbtiles file…</span>
+            <input type="file" id="local-mbt-file-input" accept=".mbtiles"
+                   onchange="onLocalMBTilesFileChosen(this)"/>
+          </label>
+          <button class="btn btn-primary" id="local-mbt-import-btn" onclick="handleImportLocalMBTiles()" style="margin-bottom:.85rem">
+            📱 <span data-i18n="upload.todevice">Import to Device</span>
+          </button>
+          <div class="section-lbl" data-i18n="upload.mylocal">My Local Layers</div>
+          <div id="local-mbt-layers-list">
+            <div style="font-size:.76rem;color:var(--txt2);padding:.3rem 0" data-i18n="upload.nolocalmbt">No local MBTiles imported yet.</div>
+          </div>
+        </div>
+
+        <!-- Server layers list (visible to all) -->
+        <div class="section-lbl" data-i18n="upload.serverlayers">Server Layers</div>
+        <div id="mbt-layers-list">
+          <div style="font-size:.76rem;color:var(--txt2);padding:.4rem 0" data-i18n="common.loading">Loading…</div>
+        </div>
+        <div style="font-size:.72rem;color:var(--txt2);text-align:center;margin-top:.5rem" id="offline-status">—</div>
+      </div>
+
+      <!-- ── Route Overlays ── -->
+      <div class="card">
+        <div class="card-title">━━━ <span data-i18n="upload.overlays">Route Overlays</span></div>
+
+        <!-- Admin: Upload to Server -->
+        <div id="overlay-admin-upload" style="display:none">
+          <p style="font-size:.78rem;color:var(--txt2);margin-bottom:.85rem" data-i18n-html="upload.ov.admindesc">
+            Upload <code>.geojson</code>, <code>.gpkg</code>, or <code>.kml</code> to the server (visible to all users).
+          </p>
+          <div class="f" id="f-overlay-name">
+            <input type="text" id="overlay-name" placeholder=" "/>
+            <label for="overlay-name" data-i18n="upload.layername">Layer name</label>
+          </div>
+          <label class="f-file" for="overlay-file-input" style="margin-bottom:.7rem">
+            ━━━ <span id="overlay-file-label" data-i18n="upload.chooseoverlay">Choose overlay file…</span>
+            <input type="file" id="overlay-file-input" accept=".geojson,.json,.gpkg,.kml"
+                   onchange="onOverlayFileChosen(this)"/>
+          </label>
+          <button class="btn btn-primary" id="overlay-upload-btn" onclick="uploadOverlay()" style="margin-bottom:.85rem">
+            ⬆️ <span data-i18n="upload.toserver">Upload to Server</span>
+          </button>
+        </div>
+
+        <!-- Collector: Import to Device -->
+        <div id="overlay-local-import" style="display:none">
+          <p style="font-size:.78rem;color:var(--txt2);margin-bottom:.85rem" data-i18n-html="upload.ov.localdesc">
+            Import <code>.geojson</code>, <code>.kml</code>, or <code>.gpkg</code> overlay files to your device.
+          </p>
+          <div class="f" id="f-local-overlay-name">
+            <input type="text" id="local-overlay-name" placeholder=" "/>
+            <label for="local-overlay-name" data-i18n="upload.layername">Layer name</label>
+          </div>
+          <label class="f-file" for="local-overlay-file-input" style="margin-bottom:.7rem">
+            ━━━ <span id="local-overlay-file-label" data-i18n="upload.chooseoverlay">Choose overlay file…</span>
+            <input type="file" id="local-overlay-file-input"
+                   accept=".geojson,.json,.kml,.gpkg,application/json,application/vnd.google-earth.kml+xml,application/geopackage+sqlite3,*/*"
+                   onchange="onLocalOverlayFileChosen(this)"/>
+          </label>
+          <button class="btn btn-primary" id="local-overlay-import-btn" onclick="handleImportLocalOverlay()" style="margin-bottom:.85rem">
+            📱 <span data-i18n="upload.todevice">Import to Device</span>
+          </button>
+          <div class="section-lbl" data-i18n="upload.myoverlays">My Local Overlays</div>
+          <div id="local-overlay-layers-list">
+            <div style="font-size:.76rem;color:var(--txt2);padding:.3rem 0" data-i18n="upload.nolocalov">No local overlays imported yet.</div>
+          </div>
+        </div>
+
+        <!-- Server overlays list (visible to all) -->
+        <div class="section-lbl" data-i18n="upload.serveroverlays">Server Overlays</div>
+        <div id="overlay-layers-list">
+          <div style="font-size:.76rem;color:var(--txt2);padding:.4rem 0" data-i18n="common.loading">Loading…</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">⚠️ <span data-i18n="upload.danger">Danger Zone</span></div>
+        <div class="danger-note" data-i18n="upload.armnote">Slide to unlock, then confirm. Re-locks by itself.</div>
+
+        <!-- Slide-to-unlock. A range input needs a deliberate drag: a stray tap
+             or a touch from a frozen screen cannot move it to the end. -->
+        <div class="arm-slide">
+          <input type="range" id="danger-arm" class="arm-range"
+                 min="0" max="100" value="0" step="1"
+                 data-i18n-aria="upload.armaria" aria-label="Slide to unlock Clear All Data">
+          <span class="arm-label" id="danger-arm-label" data-i18n="upload.armhint">🔒 Slide to unlock →</span>
+        </div>
+
+        <button class="btn btn-danger" id="clear-all-btn" style="width:100%;margin-top:.6rem"
+                onclick="clearAll()" disabled>🗑️ <span data-i18n="upload.clearall">Clear All Data</span></button>
+      </div>
+    </div>
+
+    <!-- SENT PANEL -->
+    <div class="panel" id="panel-sent">
+      <div class="card">
+        <div class="card-title" data-i18n="sent.send">Send to Server</div>
+        <p style="font-size:.78rem;color:var(--txt2);margin-bottom:.85rem" data-i18n="sent.pushdesc">
+          Push all locally saved entries to server.
+        </p>
+        <button class="btn btn-primary" id="send-server-btn" onclick="sendToServer()" data-i18n="sent.send">Send to Server</button>
+      </div>
+      <div class="card">
+        <div class="card-title" data-i18n="sent.export">Export Data</div>
+        <p style="font-size:.78rem;color:var(--txt2);margin-bottom:.85rem" data-i18n="sent.exportdesc">Export your field data in your preferred format.</p>
+        <div class="section-lbl" data-i18n="sent.format">Format</div>
+        <div class="btn-row" style="margin-bottom:1rem">
+          <button class="btn btn-ghost" onclick="exportCSV()">CSV</button>
+          <button class="btn btn-ghost" onclick="exportGeoJSON()">GeoJSON</button>
+          <button class="btn btn-ghost" onclick="exportKML()">KML</button>
+        </div>
+        <div class="section-lbl" data-i18n="sent.summary">Summary</div>
+        <div style="font-size:.78rem;color:var(--txt2);line-height:1.9" id="export-summary">—</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+</div>
+
+<div id="toasts"></div>
+
+<script src="./src/vendor/leaflet.js"></script>
+<script src="./src/vendor/leaflet-rotate.js"></script>
+<script src="./src/vendor/leaflet.draw.js"></script>
+<script src="./src/vendor/papaparse.min.js"></script>
+<script src="./src/vendor/sql-wasm.js"></script>
+
+<script type="module" src="./src/js/app.js?v=20250412"></script>
+<script>
+// Mount language selectors (pre-login gate + in-app header). i18n.js loaded above.
+(function mountLangSelectors() {
+  function mount() {
+    if (window.gcMountLangSelect) {
+      window.gcMountLangSelect(document.getElementById('gate-lang-bar'));
+      window.gcMountLangSelect(document.getElementById('hd-lang-bar'), { id: 'hd-lang-select' });
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
+  else mount();
+}());
+
+// Disable right-click, view-source shortcuts, and text selection
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('keydown', e => {
+  if (e.key === 'F12' ||
+      (e.ctrlKey && e.shiftKey && ['I','J','C'].includes(e.key)) ||
+      (e.ctrlKey && e.key === 'u')) {
+    e.preventDefault();
+  }
+});
+document.addEventListener('selectstart', e => {
+  if (!['INPUT','TEXTAREA'].includes(e.target.tagName)) e.preventDefault();
+});
+</script>
+</body>
+</html>
